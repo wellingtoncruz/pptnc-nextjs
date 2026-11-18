@@ -204,6 +204,7 @@ export type LLMErrorCode =
   | 'NETWORK_ERROR'
   | 'MISSING_TRANSCRIPT'
   | 'MISSING_CONTEXT'
+  | 'OUTPUT_TRUNCATED'
   | 'UNKNOWN'
 
 /**

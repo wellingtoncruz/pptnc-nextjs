@@ -446,9 +446,14 @@ async function _callGenAIInner<T>(
         throw error
       }
       const llmError = error instanceof LLMError ? error : createLLMError(error)
+      // Se a IA chegou a responder (ex.: cortada pelo teto de tokens), o texto
+      // parcial e o custo vão junto: os tokens foram cobrados mesmo na falha.
+      const failed = llmError.failedCall
       await saveDebugLog({
         model: modelName,
-        response: '',
+        response: failed?.response ?? '',
+        usage: failed?.usage,
+        estimatedCostUsd: failed?.estimatedCostUsd,
         error: { code: llmError.code, message: llmError.message },
       })
       throw llmError
