@@ -65,6 +65,7 @@ vi.mock('@google/genai', () => {
 })
 
 import { callGenAI, resetGenAIClient } from './client'
+import { LLMError } from './errors'
 
 describe('callGenAI debug logging', () => {
   beforeEach(() => {
@@ -247,6 +248,41 @@ describe('callGenAI debug logging', () => {
       component: 'wizard/phase-title',
       response: '',
       error: { code: expect.any(String), message: expect.any(String) },
+    }))
+  })
+
+  // Resposta cortada pelo teto de tokens: o que veio e o que custou vão para a
+  // aba de depuração, e a chamada não se repete sozinha (decisão de 18/11/2026).
+  it('records the partial response, usage and cost of a call cut by the output limit', async () => {
+    const usage = { promptTokens: 45651, completionTokens: 64000, totalTokens: 109651 }
+    mockGenerateContentStream.mockRejectedValue(
+      new LLMError('OUTPUT_TRUNCATED', 'A resposta passou do limite', false, undefined, {
+        response: '{"guide":"# Plano de tráf',
+        usage,
+        estimatedCostUsd: 0.73,
+        stopReason: 'max_tokens',
+      })
+    )
+
+    const debugContext = {
+      component: 'adwords/generate',
+      videoId: 'yJSWoinIKaQ',
+      videoType: 'episode' as const,
+      podcastId: 'pptnc',
+    }
+
+    await expect(
+      callGenAI('System prompt', 'User prompt', 120000, undefined, debugContext)
+    ).rejects.toMatchObject({ code: 'OUTPUT_TRUNCATED' })
+
+    expect(mockGenerateContentStream).toHaveBeenCalledOnce()
+    expect(mockSaveLlmLog).toHaveBeenCalledOnce()
+    expect(mockSaveLlmLog).toHaveBeenLastCalledWith('pptnc', expect.objectContaining({
+      component: 'adwords/generate',
+      response: '{"guide":"# Plano de tráf',
+      usage,
+      estimatedCostUsd: 0.73,
+      error: { code: 'OUTPUT_TRUNCATED', message: 'A resposta passou do limite' },
     }))
   })
 })

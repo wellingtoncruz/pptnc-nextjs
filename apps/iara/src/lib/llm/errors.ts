@@ -1,4 +1,19 @@
+import type { GenerateTextUsage } from './providers/types'
 import type { LLMErrorCode, LLMFailure } from './types'
+
+/**
+ * O que uma chamada que chegou a responder, mas falhou, devolveu e custou.
+ * Vai para a aba de depuração: sem isso, a falha aparece lá sem texto e sem
+ * custo, embora os tokens tenham sido cobrados.
+ */
+export interface FailedLLMCall {
+  /** Texto que a IA chegou a escrever (pode ser vazio). */
+  response: string
+  usage: GenerateTextUsage
+  estimatedCostUsd: number
+  /** Motivo de parada informado pelo provedor (ex.: `max_tokens`). */
+  stopReason?: string
+}
 
 /**
  * LLM Error class for structured error handling.
@@ -6,18 +21,29 @@ import type { LLMErrorCode, LLMFailure } from './types'
  * `cause` preserves the original error so callers can extract structured detail
  * (e.g., Vertex quota metadata for RATE_LIMIT) at log time without losing the
  * user-facing PT-BR message.
+ *
+ * `failedCall` is set only when the provider did answer and the answer was
+ * unusable (e.g., cut by the output-token limit).
  */
 export class LLMError extends Error {
   readonly code: LLMErrorCode
   readonly retryable: boolean
   readonly cause?: unknown
+  readonly failedCall?: FailedLLMCall
 
-  constructor(code: LLMErrorCode, message: string, retryable = false, cause?: unknown) {
+  constructor(
+    code: LLMErrorCode,
+    message: string,
+    retryable = false,
+    cause?: unknown,
+    failedCall?: FailedLLMCall
+  ) {
     super(message)
     this.name = 'LLMError'
     this.code = code
     this.retryable = retryable
     this.cause = cause
+    this.failedCall = failedCall
   }
 
   /**
@@ -47,6 +73,7 @@ export const LLM_ERROR_MESSAGES: Record<LLMErrorCode, string> = {
   NETWORK_ERROR: 'Erro de conexão. Verifique sua internet.',
   MISSING_TRANSCRIPT: 'Este vídeo não possui transcrição. Sincronize a transcrição primeiro.',
   MISSING_CONTEXT: 'Contexto do episódio não definido. Preencha o tema e convidados.',
+  OUTPUT_TRUNCATED: 'A resposta da IA passou do limite de tamanho e foi cortada antes de terminar. Gere de novo.',
   UNKNOWN: 'Erro desconhecido. Tente novamente.',
 }
 

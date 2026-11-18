@@ -4,7 +4,7 @@
  * Implementação do `LLMProvider` para a família Claude (Sonnet 4.6/5, Opus
  * 4.7/4.8/5, Haiku 4.5). Encapsula:
  * - Cliente `Anthropic` SDK (singleton, API key Bearer)
- * - Request shape específico (`messages.create`, `system` inline)
+ * - Request shape específico (`messages.stream` + `finalMessage`, `system` inline)
  * - Stream consumption (Anthropic stream events)
  * - Token counting heurístico (`chars/4` em PT-BR)
  * - Error mapping nativo → `LLMError`
@@ -46,18 +46,24 @@ const DEFAULT_CLAUDE_MODEL = getDefaultTextModelForProvider('claude')
 /**
  * Teto de tokens de saída por request.
  *
- * Era 8192. Subiu para 16000 em 2026-07-27 ao adicionar Opus 5 e Sonnet 5 ao
- * catálogo: nesses modelos o *adaptive thinking* vem **ligado por padrão** e o
- * raciocínio consome o MESMO `max_tokens` da resposta. Com o teto antigo, uma
- * fase que gerasse bastante raciocínio poderia estourar o limite antes de
- * fechar o JSON — o resultado seria `stop_reason: 'max_tokens'` e um payload
- * truncado no meio, que quebra o parse da fase.
+ * Histórico:
+ * - 8192 até 2026-07-27.
+ * - 16000 ao adicionar Opus 5 e Sonnet 5: nesses modelos o *adaptive thinking*
+ *   vem **ligado por padrão** e o raciocínio consome o MESMO `max_tokens` da
+ *   resposta.
+ * - **64000 em 2026-11-18.** No Sonnet 5.5, 16000 já não bastava em fases com
+ *   transcrição longa: 6 de 462 chamadas em 30 dias bateram o teto exato. O
+ *   raciocínio comia o orçamento e a resposta voltava vazia ("Nenhum texto…")
+ *   ou cortada no meio do JSON. Foi o incidente da guia de tráfego pago do
+ *   EP250. Reduzir o raciocínio (effort) foi descartado pelo Wellington: o
+ *   conteúdo gerado não muda.
  *
- * É um teto, não um alvo: não altera o tamanho típico das respostas nem o custo
- * das fases que já cabiam em 8192. 16000 mantém a request abaixo do limite de
- * timeout HTTP do SDK no caminho não-streaming (`generateText`).
+ * É um teto, não um alvo: só os tokens realmente gerados são cobrados. Valores
+ * desse porte exigem streaming. O SDK recusa a chamada não-streaming quando
+ * estima mais de 10 min, por isso `generateText` usa
+ * `messages.stream().finalMessage()`.
  */
-const MAX_OUTPUT_TOKENS = 16000
+const MAX_OUTPUT_TOKENS = 64000
 
 /**
  * Monta o bloco de sampling da request, omitindo `temperature` nos modelos que
@@ -130,7 +136,9 @@ export class AnthropicProvider implements LLMProvider {
     const t0 = Date.now()
 
     try {
-      const response = await this.client.messages.create({
+      // Streaming só pelo transporte: com o teto de 64000 o SDK recusa a
+      // chamada não-streaming. O resultado é a mensagem final, igual ao create.
+      const stream = this.client.messages.stream({
         model,
         max_tokens: MAX_OUTPUT_TOKENS,
         system: opts.systemPrompt,
@@ -140,6 +148,7 @@ export class AnthropicProvider implements LLMProvider {
         // pra reduzir alucinação — ver `buildSamplingParams`.
         ...buildSamplingParams(model, opts.temperature),
       })
+      const response = await stream.finalMessage()
 
       const text = response.content
         .filter((b) => b.type === 'text')
@@ -152,6 +161,7 @@ export class AnthropicProvider implements LLMProvider {
         totalTokens: response.usage.input_tokens + response.usage.output_tokens,
       }
       const latencyMs = Date.now() - t0
+      const estimatedCostUsd = calculateCallCostUsd(model, usage)
 
       log('INFO', 'AnthropicProvider.generateText completed', {
         model,
@@ -162,9 +172,25 @@ export class AnthropicProvider implements LLMProvider {
               ? opts.temperature
               : `omitida (pedida ${opts.temperature}; modelo não suporta)`,
         responseLength: text.length,
+        stopReason: response.stop_reason,
+        maxTokens: MAX_OUTPUT_TOKENS,
         ...usage,
         latencyMs,
       })
+
+      // Cortada pelo teto: o texto (se houver) está incompleto. Falha na hora,
+      // sem repetição automática. Decisão do Wellington em 18/11/2026: bater
+      // 64000 indica algo fora do normal, e cada repetição custaria de novo o
+      // teto inteiro. Vale também para texto vazio: o raciocínio comeu tudo.
+      if (response.stop_reason === 'max_tokens') {
+        throw new LLMError(
+          'OUTPUT_TRUNCATED',
+          `A resposta do Claude passou do limite de ${MAX_OUTPUT_TOKENS.toLocaleString('pt-BR')} tokens e foi cortada antes de terminar. Gere de novo.`,
+          false,
+          undefined,
+          { response: text, usage, estimatedCostUsd, stopReason: response.stop_reason }
+        )
+      }
 
       if (!text) {
         throw new LLMError('INVALID_RESPONSE', 'Nenhum texto na resposta do Claude', false)
@@ -173,7 +199,7 @@ export class AnthropicProvider implements LLMProvider {
       return {
         text,
         usage,
-        estimatedCostUsd: calculateCallCostUsd(model, usage),
+        estimatedCostUsd,
         latencyMs,
         modelUsed: model,
       }

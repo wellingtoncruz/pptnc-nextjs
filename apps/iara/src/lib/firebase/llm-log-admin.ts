@@ -38,8 +38,16 @@ export async function saveLlmLog(podcastId: string, data: LlmLogCreate): Promise
 
   const docRef = getLlmLogsCollection(podcastId).doc()
 
+  // O Firestore recusa o documento inteiro se algum campo vier `undefined`, e
+  // o schema deixa os opcionais passarem assim. Foi o que apagou da aba de
+  // depuração a falha da guia de tráfego pago em 18/11/2026 (`usage`
+  // undefined). Remove os ausentes em vez de tratar campo a campo.
+  const defined = Object.fromEntries(
+    Object.entries(validated).filter(([, value]) => value !== undefined)
+  )
+
   await docRef.set({
-    ...validated,
+    ...defined,
     createdAt: FieldValue.serverTimestamp(),
   })
 

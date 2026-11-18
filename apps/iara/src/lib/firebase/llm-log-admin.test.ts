@@ -81,6 +81,24 @@ describe('saveLlmLog', () => {
     })
   })
 
+  // Incidente 18/11/2026: a chamada que falhou mandou `usage: undefined`, o
+  // Firestore recusou o documento e a falha sumiu da aba de depuração.
+  it('drops undefined fields before writing (Firestore rejects undefined values)', async () => {
+    await saveLlmLog('podcast-1', {
+      ...validLogData,
+      provider: 'claude',
+      estimatedCostUsd: 0,
+      usage: undefined,
+      attachment: undefined,
+    })
+
+    const written = mockSet.mock.calls[0][0] as Record<string, unknown>
+    expect(Object.values(written)).not.toContain(undefined)
+    expect(written).not.toHaveProperty('usage')
+    expect(written).not.toHaveProperty('attachment')
+    expect(written).toMatchObject({ component: 'wizard/phase-5', response: 'Analysis result...' })
+  })
+
   it('rejects invalid data', async () => {
     await expect(saveLlmLog('podcast-1', { ...validLogData, component: '' })).rejects.toThrow()
   })
