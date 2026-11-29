@@ -60,7 +60,7 @@ export function EpisodeCard({ episode, variant = "compact" }: EpisodeCardProps) 
               </p>
             )}
             <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-              <span>{formatDate(episode.publishedAt)}</span>
+              <span>{formatDate(episode.displayDate)}</span>
               {episode.duration > 0 && (
                 <>
                   <span>•</span>
@@ -125,7 +125,7 @@ export function EpisodeCard({ episode, variant = "compact" }: EpisodeCardProps) 
 
           {/* Date */}
           <p className="mt-auto pt-2 text-sm text-muted-foreground">
-            {formatDate(episode.publishedAt)}
+            {formatDate(episode.displayDate)}
           </p>
 
           {/* Topics */}

@@ -1,26 +1,50 @@
 import { notFound } from "next/navigation";
+import { cache } from "react";
 
 import type { Metadata } from "next";
+import type { Episode } from "@/types";
 
 import { Container } from "@/components/layout/container";
-import { EpisodeYouTubeWrapper } from "@/components/episode";
+import {
+  EpisodeYouTubeWrapper,
+  type ClientEpisode,
+  type EpisodeNeighbor,
+} from "@/components/episode";
 import { EpisodeJsonLd } from "@/components/seo";
 import {
-  getEpisodeBySlug,
+  getAdjacentEpisodes,
   getEpisodeBySlugWithTranscript,
   getEpisodes,
   getRelatedEpisodes,
 } from "@/lib/datastore/episodes";
 import { getChaptersByVideoId } from "@/lib/datastore/chunks";
 import { resolveSpotifyUrl } from "@/lib/spotify/resolve-url";
+import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
+import { buildTranscriptParagraphs } from "@/lib/transcript";
+
+/**
+ * Story 33.1: metadata e página leem o episódio pela mesma leitura, memoizada
+ * por requisição. Quando a página responde 404 (slug fora da lista ou
+ * documento ausente), o metadata também não acha o episódio e não declara
+ * `robots`: a 404 sai só com o `noindex` do Next.
+ */
+const loadEpisode = cache((slug: string) => getEpisodeBySlugWithTranscript(slug));
+
+/** Story 33.2: o SRT e o texto bruto da transcrição ficam no servidor. */
+function toClientEpisode(episode: Episode): ClientEpisode {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { transcriptSrt: _srt, transcript: _txt, ...clientEpisode } = episode;
+  return clientEpisode;
+}
+
+/** Story 33.9: do vizinho, o cliente recebe só o endereço e o título. */
+function toNeighbor(episode: Episode | null): EpisodeNeighbor | null {
+  return episode ? { slug: episode.slug, title: episode.title } : null;
+}
 
 interface EpisodePageProps {
   params: Promise<{
     slug: string;
-  }>;
-  searchParams: Promise<{
-    t?: string;
-    tab?: string;
   }>;
 }
 
@@ -39,6 +63,12 @@ export async function generateStaticParams(): Promise<{ slug: string }[]> {
 export const revalidate = 3600;
 
 /**
+ * O build falha se a rota deixar de ser estática, em vez de virar dinâmica em
+ * silêncio. Slug novo continua gerado sob demanda (dynamicParams padrão).
+ */
+export const dynamic = "error";
+
+/**
  * Generate dynamic metadata for SEO
  * Sets og:title, og:description, og:image from episode data
  */
@@ -46,7 +76,11 @@ export async function generateMetadata({
   params,
 }: EpisodePageProps): Promise<Metadata> {
   const { slug } = await params;
-  const episode = await getEpisodeBySlug(slug);
+  const episode = await withTimeout(
+    loadEpisode(slug),
+    PAGE_DATA_TIMEOUT_MS,
+    `episode-metadata ${slug}`
+  );
 
   if (!episode) {
     return { title: "Episodio nao encontrado" };
@@ -63,11 +97,16 @@ export async function generateMetadata({
     return lastSpace > 0 ? truncated.substring(0, lastSpace) : truncated;
   };
 
+  // Story 33.6: com pacote Revisado, a descrição declarada (meta, Open Graph e
+  // Twitter) são os primeiros 160 caracteres do resumo; sem ele, a do YouTube.
+  const summary = episode.sitePackage?.summary.replace(/\s+/g, " ").trim();
   const description =
+    (summary && truncateAtWord(summary, 160)) ||
     (episode.description && truncateAtWord(episode.description, 160)) ||
     `Assista ao episodio ${episode.title} do PPT Nao Compila`;
 
   return {
+    robots: { index: true, follow: true },
     title: episode.title,
     description,
     alternates: {
@@ -101,43 +140,55 @@ export async function generateMetadata({
  * Displays full episode information including title, description, thumbnail,
  * publication date, duration, and topics
  */
-export default async function EpisodePage({
-  params,
-  searchParams,
-}: EpisodePageProps) {
-  const { slug } = await params;
-  const { t, tab } = await searchParams;
-  const episode = await getEpisodeBySlugWithTranscript(slug);
-
+async function loadEpisodePageData(slug: string) {
+  const episode = await loadEpisode(slug);
   if (!episode) {
+    return null;
+  }
+
+  // Fetch related episodes, chapters, neighbors and resolve Spotify URL in
+  // parallel. Os vizinhos (Story 33.9) saem da lista pública já em cache,
+  // pelo slug pedido (o que casou com a lista), não pelo do documento.
+  const [relatedEpisodes, chapters, resolvedSpotifyUrl, adjacent] = await Promise.all([
+    getRelatedEpisodes(episode, 4),
+    getChaptersByVideoId(episode.youtubeId),
+    resolveSpotifyUrl(episode.spotifyUrl),
+    getAdjacentEpisodes(slug),
+  ]);
+
+  return { episode, relatedEpisodes, chapters, resolvedSpotifyUrl, adjacent };
+}
+
+export default async function EpisodePage({ params }: EpisodePageProps) {
+  // A página não lê parâmetros da URL no servidor: ler tornaria a rota
+  // dinâmica (montada a cada visita). O link `?t=&tab=` é lido no navegador
+  // (`parseEpisodeDeepLink`, no `EpisodeYouTubeWrapper`).
+  const { slug } = await params;
+
+  // Teto para a carga de dados da página inteira; falha de leitura propaga.
+  const data = await withTimeout(
+    loadEpisodePageData(slug),
+    PAGE_DATA_TIMEOUT_MS,
+    `episode-page ${slug}`
+  );
+
+  if (!data) {
     notFound();
   }
 
+  const { episode, relatedEpisodes, chapters, resolvedSpotifyUrl, adjacent } = data;
 
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
   const episodeUrl = `${baseUrl}/episodios/${episode.slug}`;
 
-  // Parse and validate query params for deep linking
-  const parsedTimestamp = t ? parseInt(t, 10) : undefined;
-  const initialTimestamp = parsedTimestamp !== undefined && !Number.isNaN(parsedTimestamp) && parsedTimestamp >= 0
-    ? parsedTimestamp
-    : undefined;
-
-  const validTabs = ["descricao", "capitulos", "transcricao"] as const;
-  const initialTab = tab && validTabs.includes(tab as typeof validTabs[number])
-    ? (tab as typeof validTabs[number])
-    : undefined;
-
-  // Fetch related episodes, chapters, and resolve Spotify URL in parallel
-  const [relatedEpisodes, chapters, resolvedSpotifyUrl] = await Promise.all([
-    getRelatedEpisodes(episode, 4),
-    getChaptersByVideoId(episode.youtubeId),
-    resolveSpotifyUrl(episode.spotifyUrl),
-  ]);
-
+  // Story 33.2: os parágrafos da transcrição saem prontos daqui. O SRT e o
+  // texto bruto ficam no servidor: o componente cliente recebe o episódio sem
+  // eles, e nada disso vai para o HTML.
+  const transcriptParagraphs = buildTranscriptParagraphs(episode.transcriptSrt);
+  const clientEpisode = toClientEpisode(episode);
   const resolvedEpisode = resolvedSpotifyUrl !== episode.spotifyUrl
-    ? { ...episode, spotifyUrl: resolvedSpotifyUrl }
-    : episode;
+    ? { ...clientEpisode, spotifyUrl: resolvedSpotifyUrl }
+    : clientEpisode;
 
   return (
     <>
@@ -146,10 +197,11 @@ export default async function EpisodePage({
         <EpisodeYouTubeWrapper
           episode={resolvedEpisode}
           episodeUrl={episodeUrl}
-          relatedEpisodes={relatedEpisodes}
+          transcriptParagraphs={transcriptParagraphs}
+          relatedEpisodes={relatedEpisodes.map(toClientEpisode)}
           chapters={chapters}
-          initialTimestamp={initialTimestamp}
-          initialTab={initialTab}
+          previousEpisode={toNeighbor(adjacent.previous)}
+          nextEpisode={toNeighbor(adjacent.next)}
         />
       </Container>
     </>

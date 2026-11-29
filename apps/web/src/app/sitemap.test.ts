@@ -2,14 +2,57 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/datastore/episodes", () => ({
   getEpisodes: vi.fn(),
+  getTopicsWithEpisodes: vi.fn(),
 }));
 
+import { resolveSitemap } from "next/dist/build/webpack/loaders/metadata/resolve-route-data";
+
 import sitemap from "./sitemap";
-import { getEpisodes } from "@/lib/datastore/episodes";
+import { getEpisodes, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
+
+import type { Episode } from "@/types";
 
 describe("sitemap", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue([]);
+  });
+
+  it("inclui uma página por tema com a data do episódio mais recente do tema", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { slug: "ep-1", publishedAt: new Date("2026-03-01") },
+    ] as unknown as Episode[]);
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue([
+      { name: "Gestão", slug: "gestao", count: 4, latestPublishedAt: new Date("2026-02-10") },
+      {
+        name: "Inteligência Artificial",
+        slug: "inteligencia-artificial",
+        count: 9,
+        latestPublishedAt: new Date("2026-03-01"),
+      },
+    ]);
+
+    const result = await sitemap();
+
+    const topicPages = result.filter((item) => item.url.includes("/temas/"));
+    expect(topicPages).toEqual([
+      expect.objectContaining({
+        url: "https://pptnaocompila.com.br/temas/gestao",
+        lastModified: new Date("2026-02-10"),
+      }),
+      expect.objectContaining({
+        url: "https://pptnaocompila.com.br/temas/inteligencia-artificial",
+        lastModified: new Date("2026-03-01"),
+      }),
+    ]);
+    expect(result).toHaveLength(5 + 2 + 1);
+  });
+
+  it("propaga a falha de leitura dos temas", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([]);
+    vi.mocked(getTopicsWithEpisodes).mockRejectedValue(new Error("topics down"));
+
+    await expect(sitemap()).rejects.toThrow("topics down");
   });
 
   it("generates sitemap with static pages when no episodes", async () => {
@@ -114,6 +157,48 @@ describe("sitemap", () => {
     expect(episodePage?.lastModified).toEqual(publishDate);
   });
 
+  it("33.31: lastModified usa publishedAt, não displayDate", async () => {
+    const publishDate = new Date("2026-11-20T12:00:00Z");
+    vi.mocked(getEpisodes).mockResolvedValue([
+      {
+        slug: "agendado",
+        publishedAt: publishDate,
+        displayDate: new Date("2026-12-02T10:00:00Z"),
+        scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+      },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+
+    const episodePage = result.find((item) => item.url?.includes("/episodios/agendado"));
+    const homePage = result.find((item) => item.url?.endsWith("pptnaocompila.com.br"));
+    expect(episodePage?.lastModified).toEqual(publishDate);
+    expect(homePage?.lastModified).toEqual(publishDate);
+  });
+
+  it("33.31: home, /episodios e /midiakit usam a maior publicação da lista", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      {
+        slug: "agendado",
+        publishedAt: new Date("2026-11-20T12:00:00Z"),
+        displayDate: new Date("2026-12-02T10:00:00Z"),
+        scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+      },
+      {
+        slug: "publicado",
+        publishedAt: new Date("2026-11-25T10:00:30Z"),
+        displayDate: new Date("2026-11-25T10:00:30Z"),
+      },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+
+    const esperado = new Date("2026-11-25T10:00:30Z");
+    expect(result.find((i) => i.url?.endsWith("pptnaocompila.com.br"))?.lastModified).toEqual(esperado);
+    expect(result.find((i) => i.url?.endsWith("/episodios"))?.lastModified).toEqual(esperado);
+    expect(result.find((i) => i.url?.includes("/midiakit"))?.lastModified).toEqual(esperado);
+  });
+
   it("uses latest episode date for dynamic static pages", async () => {
     const latestDate = new Date("2026-03-15T10:00:00Z");
     vi.mocked(getEpisodes).mockResolvedValue([
@@ -147,13 +232,142 @@ describe("sitemap", () => {
     expect(sugerirPauta?.lastModified).toEqual(fixedDate);
   });
 
-  it("handles datastore errors gracefully", async () => {
+  // No build, o build falha; nunca um sitemap sem episódios.
+  it("propaga a falha de leitura", async () => {
     vi.mocked(getEpisodes).mockRejectedValue(new Error("Datastore unavailable"));
 
-    const result = await sitemap();
+    await expect(sitemap()).rejects.toThrow("Datastore unavailable");
+  });
+});
 
-    // Should still return static pages
-    expect(result).toHaveLength(5);
-    expect(result[0].url).toContain("pptnaocompila.com.br");
+describe("sitemap — vídeos (33.28)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue([]);
+  });
+
+  const episodes = [
+    {
+      slug: "ep-1",
+      title: "IA & Carreira <ao vivo>",
+      description: "Conversa sobre \"IA\" e carreira",
+      youtubeId: "vid1",
+      thumbnailUrl: "https://i.ytimg.com/vi/vid1/maxresdefault.jpg",
+      publishedAt: new Date("2026-03-01"),
+    },
+    {
+      slug: "ep-2",
+      title: "Sem descrição",
+      description: "",
+      youtubeId: "vid2",
+      thumbnailUrl: "",
+      publishedAt: new Date("2026-02-01"),
+    },
+  ] as unknown as Episode[];
+
+  it("cada episódio tem uma entrada de vídeo com título, descrição, miniatura e player_loc", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue(episodes);
+
+    const result = await sitemap();
+    const episodePages = result.filter((item) => item.url.includes("/episodios/"));
+    const withVideo = episodePages.filter((item) => item.videos?.length === 1);
+
+    expect(withVideo).toHaveLength(episodes.length);
+    expect(withVideo[0].videos?.[0]).toEqual({
+      title: "IA &amp; Carreira &lt;ao vivo&gt;",
+      description: "Conversa sobre &quot;IA&quot; e carreira",
+      thumbnail_loc: "https://i.ytimg.com/vi/vid1/maxresdefault.jpg",
+      player_loc: "https://www.youtube.com/embed/vid1",
+    });
+  });
+
+  it("sem descrição usa o título; sem miniatura usa a do YouTube", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue(episodes);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.endsWith("/episodios/ep-2"))?.videos?.[0];
+
+    expect(video?.description).toBe("Sem descrição");
+    expect(video?.thumbnail_loc).toBe("https://img.youtube.com/vi/vid2/hqdefault.jpg");
+    expect(video?.player_loc).toBe("https://www.youtube.com/embed/vid2");
+  });
+
+  it("descrição limitada a 2048 caracteres (limite do sitemap de vídeo)", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], description: "a".repeat(3000) },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.description).toHaveLength(2048);
+  });
+
+  it("XML gerado pelo serializador do Next é válido e escapa uma única vez", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue(episodes);
+
+    const xml = resolveSitemap(await sitemap());
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+
+    expect(doc.getElementsByTagName("parsererror")).toHaveLength(0);
+    const titles = Array.from(doc.getElementsByTagName("video:title")).map((el) => el.textContent);
+    expect(titles).toEqual(["IA & Carreira <ao vivo>", "Sem descrição"]);
+    expect(doc.getElementsByTagName("video:video")).toHaveLength(episodes.length);
+  });
+
+  it("tira caracteres inválidos em XML", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], title: "a\u0001b", description: "c\uFFFEd\uFFFF\uD800e\uDC00f" },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.title).toBe("ab");
+    expect(video?.description).toBe("cdef");
+  });
+
+  it("o corte em 2048 conta caracteres e não parte um emoji", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], description: "a".repeat(2047) + "😀" + "b" },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const description = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0]
+      .description as string;
+
+    expect(Array.from(description)).toHaveLength(2048);
+    expect(description.endsWith("😀")).toBe(true);
+  });
+
+  it("descrição só com espaços cai no título", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], title: "Título", description: "   \n " },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.description).toBe("Título");
+  });
+
+  it("sem descrição e sem título, a descrição não fica vazia", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], title: "", description: "" },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.description.trim()).not.toBe("");
+  });
+
+  it("páginas que não são de episódio não têm vídeo", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue(episodes);
+
+    const result = await sitemap();
+    const others = result.filter((item) => !item.url.includes("/episodios/"));
+
+    expect(others.every((item) => item.videos === undefined)).toBe(true);
   });
 });

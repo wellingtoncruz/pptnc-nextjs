@@ -6,6 +6,7 @@ import { Header } from "@/components/layout/header";
 import { Sponsors } from "@/components/layout/sponsors";
 import { Footer } from "@/components/layout/footer";
 import { Toaster } from "@/components/ui/sonner";
+import { DEFAULT_SOCIAL_IMAGE } from "@/lib/constants";
 
 import "./globals.css";
 
@@ -47,30 +48,21 @@ export const metadata: Metadata = {
     siteName: "PPT Não Compila",
     title: "PPT Não Compila - Podcast de Tecnologia e Transformação Digital",
     description: "O podcast de tecnologia brasileiro com +200 episódios sobre transformação digital, carreira tech, IA e inovação.",
-    images: [
-      {
-        url: "/og-image.png",
-        width: 1200,
-        height: 630,
-        alt: "Podcast PPT Não Compila",
-      },
-    ],
+    images: [DEFAULT_SOCIAL_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
     title: "PPT Não Compila - Podcast de Tecnologia",
     description: "O podcast de tecnologia brasileiro com +200 episódios sobre transformação digital, carreira tech, IA e inovação.",
-    images: ["/og-image.png"],
+    images: [DEFAULT_SOCIAL_IMAGE.url],
   },
   alternates: {
     types: {
       "application/rss+xml": "/feed.xml",
     },
   },
-  robots: {
-    index: true,
-    follow: true,
-  },
+  // Story 33.1: sem `robots` global. Cada página declara o seu (index, follow)
+  // e a resposta 404 sai só com o `noindex` do Next: uma única meta robots.
 };
 
 export const viewport: Viewport = {

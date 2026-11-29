@@ -220,14 +220,63 @@ describe("getChaptersByVideoId", () => {
 
   // ─── Error handling ───
 
-  it("returns empty array on Firestore error", async () => {
+  // "Sem capítulos" (vazio) é diferente de "não consegui ler" (erro).
+  it("propaga o erro quando o Firestore falha", async () => {
     vi.mocked(getFirestoreClient).mockRejectedValue(
       new Error("Firestore unavailable")
     );
 
-    const chapters = await getChaptersByVideoId("error-video");
+    await expect(getChaptersByVideoId("error-video")).rejects.toThrow("Firestore unavailable");
+  });
 
-    expect(chapters).toEqual([]);
+  it("propaga o erro quando a leitura dos chunks falha", async () => {
+    const db = createMockDb({ docData: {} });
+    const docRef = db.collection().doc();
+    docRef.collection.mockReturnValue({
+      orderBy: vi.fn().mockReturnValue({
+        get: vi.fn().mockRejectedValue(new Error("chunks UNAVAILABLE")),
+      }),
+    });
+    vi.mocked(getFirestoreClient).mockResolvedValue(db as never);
+
+    await expect(getChaptersByVideoId("vid")).rejects.toThrow("chunks UNAVAILABLE");
+  });
+
+  it("falha em 9 s quando os chunks não respondem", async () => {
+    vi.useFakeTimers();
+    try {
+      const db = createMockDb({ docData: {} });
+      const docRef = db.collection().doc();
+      docRef.collection.mockReturnValue({
+        orderBy: vi.fn().mockReturnValue({
+          get: vi.fn().mockReturnValue(new Promise(() => {})),
+        }),
+      });
+      vi.mocked(getFirestoreClient).mockResolvedValue(db as never);
+
+      const result = getChaptersByVideoId("vid");
+      const assertion = expect(result).rejects.toThrow(/chapters\.chunks: sem resposta em 9000 ms/);
+      await vi.advanceTimersByTimeAsync(9_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falha em 9 s quando o documento não responde", async () => {
+    vi.useFakeTimers();
+    try {
+      const db = createMockDb({});
+      db.collection().doc().get.mockReturnValue(new Promise(() => {}));
+      vi.mocked(getFirestoreClient).mockResolvedValue(db as never);
+
+      const result = getChaptersByVideoId("vid");
+      const assertion = expect(result).rejects.toThrow(/chapters\.get: sem resposta em 9000 ms/);
+      await vi.advanceTimersByTimeAsync(9_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns empty array for empty or whitespace videoId", async () => {

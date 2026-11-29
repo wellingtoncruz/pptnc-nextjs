@@ -1,10 +1,16 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { hydrateRoot } from "react-dom/client";
+import { act } from "react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
-import { ContentTabs } from "./content-tabs";
+import { ContentTabs, type ContentTabsProps } from "./content-tabs";
 import { toast } from "sonner";
 
 import type { Chapter } from "@/types";
+import type { TranscriptParagraph } from "@/lib/transcript";
 
 // Mock toast
 vi.mock("sonner", () => ({
@@ -24,18 +30,16 @@ const mockChapters: Chapter[] = [
   { startTime: 900, topic: "Conclusão" },
 ];
 
-const mockSrtContent = `1
-00:00:00,000 --> 00:00:05,500
-Olá, bem-vindos ao PPT Não Compila!
-
-2
-00:00:05,500 --> 00:00:12,000
-Hoje vamos falar sobre microsserviços.`;
+// Story 33.2: o componente recebe os parágrafos prontos, montados no servidor.
+const mockParagraphs: TranscriptParagraph[] = [
+  { startTime: 0, text: "Olá, bem-vindos ao PPT Não Compila!" },
+  { startTime: 5.5, text: "Hoje vamos falar sobre microsserviços." },
+];
 
 describe("ContentTabs", () => {
   it("renders both tabs when description and transcript are provided", () => {
     render(
-      <ContentTabs description={mockDescription} transcriptSrt={mockSrtContent} />
+      <ContentTabs description={mockDescription} transcriptParagraphs={mockParagraphs} />
     );
 
     expect(screen.getByRole("tab", { name: /descrição/i })).toBeInTheDocument();
@@ -50,7 +54,7 @@ describe("ContentTabs", () => {
   });
 
   it("renders only transcript tab when description is missing", () => {
-    render(<ContentTabs transcriptSrt={mockSrtContent} />);
+    render(<ContentTabs transcriptParagraphs={mockParagraphs} />);
 
     expect(screen.queryByRole("tab", { name: /descrição/i })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /transcrição/i })).toBeInTheDocument();
@@ -64,7 +68,7 @@ describe("ContentTabs", () => {
 
   it("shows description tab as default when both are available", () => {
     render(
-      <ContentTabs description={mockDescription} transcriptSrt={mockSrtContent} />
+      <ContentTabs description={mockDescription} transcriptParagraphs={mockParagraphs} />
     );
 
     const descriptionTab = screen.getByRole("tab", { name: /descrição/i });
@@ -72,7 +76,7 @@ describe("ContentTabs", () => {
   });
 
   it("shows transcript tab as default when only transcript is available", () => {
-    render(<ContentTabs transcriptSrt={mockSrtContent} />);
+    render(<ContentTabs transcriptParagraphs={mockParagraphs} />);
 
     const transcriptTab = screen.getByRole("tab", { name: /transcrição/i });
     expect(transcriptTab).toHaveAttribute("data-state", "active");
@@ -80,7 +84,7 @@ describe("ContentTabs", () => {
 
   it("tabs are clickable and have correct attributes", () => {
     render(
-      <ContentTabs description={mockDescription} transcriptSrt={mockSrtContent} />
+      <ContentTabs description={mockDescription} transcriptParagraphs={mockParagraphs} />
     );
 
     const descriptionTab = screen.getByRole("tab", { name: /descrição/i });
@@ -102,14 +106,14 @@ describe("ContentTabs", () => {
   });
 
   it("renders transcript content", () => {
-    render(<ContentTabs transcriptSrt={mockSrtContent} />);
+    render(<ContentTabs transcriptParagraphs={mockParagraphs} />);
 
     expect(screen.getByText(/Olá, bem-vindos ao PPT Não Compila!/)).toBeInTheDocument();
   });
 
   it("renders both contents in DOM for SEO (not lazy loaded)", () => {
     const { container } = render(
-      <ContentTabs description={mockDescription} transcriptSrt={mockSrtContent} />
+      <ContentTabs description={mockDescription} transcriptParagraphs={mockParagraphs} />
     );
 
     // Both contents should be in the DOM regardless of active tab
@@ -128,7 +132,7 @@ describe("ContentTabs", () => {
 
   it("has proper accessibility attributes", () => {
     render(
-      <ContentTabs description={mockDescription} transcriptSrt={mockSrtContent} />
+      <ContentTabs description={mockDescription} transcriptParagraphs={mockParagraphs} />
     );
 
     const section = screen.getByRole("region", { name: /conteúdo do episódio/i });
@@ -136,7 +140,7 @@ describe("ContentTabs", () => {
   });
 
   it("renders scroll container for transcript with overflow classes", () => {
-    const { container } = render(<ContentTabs transcriptSrt={mockSrtContent} />);
+    const { container } = render(<ContentTabs transcriptParagraphs={mockParagraphs} />);
 
     // Check for the scroll container div with overflow classes
     const scrollContainer = container.querySelector(".md\\:overflow-y-auto");
@@ -144,7 +148,7 @@ describe("ContentTabs", () => {
   });
 
   it("renders timestamp links in transcript", () => {
-    render(<ContentTabs transcriptSrt={mockSrtContent} />);
+    render(<ContentTabs transcriptParagraphs={mockParagraphs} />);
 
     // Find timestamp buttons
     const timestampButtons = screen.getAllByRole("button", {
@@ -155,26 +159,20 @@ describe("ContentTabs", () => {
   });
 
   it("renders timestamp with correct format", () => {
-    render(<ContentTabs transcriptSrt={mockSrtContent} />);
+    render(<ContentTabs transcriptParagraphs={mockParagraphs} />);
 
     // First segment starts at 0:00
     expect(screen.getByText("0:00")).toBeInTheDocument();
   });
 
   it("renders timestamps for each paragraph", () => {
-    const longerSrtContent = `1
-00:00:00,000 --> 00:00:05,500
-First sentence ends here.
+    const longerParagraphs: TranscriptParagraph[] = [
+      { startTime: 0, text: "First sentence ends here." },
+      { startTime: 10, text: "Second paragraph after gap." },
+      { startTime: 20, text: "Third paragraph." },
+    ];
 
-2
-00:00:10,000 --> 00:00:15,000
-Second paragraph after gap.
-
-3
-00:00:20,000 --> 00:00:25,000
-Third paragraph.`;
-
-    render(<ContentTabs transcriptSrt={longerSrtContent} />);
+    render(<ContentTabs transcriptParagraphs={longerParagraphs} />);
 
     const timestampButtons = screen.getAllByRole("button", {
       name: /ir para .* no vídeo/i,
@@ -208,7 +206,7 @@ Third paragraph.`;
       render(
         <ContentTabs
           description={mockDescription}
-          transcriptSrt={mockSrtContent}
+          transcriptParagraphs={mockParagraphs}
           chapters={mockChapters}
         />
       );
@@ -344,7 +342,7 @@ Third paragraph.`;
           <ContentTabs
             description={mockDescription}
             chapters={mockChapters}
-            transcriptSrt={mockSrtContent}
+            transcriptParagraphs={mockParagraphs}
             initialTab="capitulos"
           />
         );
@@ -358,7 +356,7 @@ Third paragraph.`;
           <ContentTabs
             description={mockDescription}
             chapters={mockChapters}
-            transcriptSrt={mockSrtContent}
+            transcriptParagraphs={mockParagraphs}
             initialTab="transcricao"
           />
         );
@@ -428,6 +426,266 @@ Third paragraph.`;
         expect(container.querySelector('[data-chapter-time="300"]')).toBeInTheDocument();
         expect(container.querySelector('[data-chapter-time="900"]')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe("33.26 texto das abas presente no HTML", () => {
+    const fullTabs = (
+      <ContentTabs
+        description={mockDescription}
+        chapters={mockChapters}
+        transcriptParagraphs={mockParagraphs}
+      />
+    );
+
+    // A regra real de app/globals.css, entre os marcadores da 33.26.
+    const collapseCss = (() => {
+      const css = readFileSync(path.resolve(__dirname, "../../app/globals.css"), "utf8");
+      const match = css.match(/\/\* content-tabs:start \*\/([\s\S]*?)\/\* content-tabs:end \*\//);
+      if (!match) throw new Error("regra das abas não encontrada em globals.css");
+      return match[1];
+    })();
+
+    function mountServerHtml(html: string) {
+      const host = document.createElement("div");
+      host.innerHTML = html;
+      document.body.appendChild(host);
+      const style = document.createElement("style");
+      style.textContent = collapseCss;
+      document.head.appendChild(style);
+      return {
+        host,
+        cleanup: () => {
+          host.remove();
+          style.remove();
+        },
+      };
+    }
+
+    function panels(root: ParentNode) {
+      return Array.from(root.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+    }
+
+    function runInlineScript(script: HTMLScriptElement) {
+      // innerHTML não executa script: reexecuta com currentScript apontando para ele
+      Object.defineProperty(document, "currentScript", { value: script, configurable: true });
+      try {
+        new Function(script.textContent ?? "")();
+      } finally {
+        delete (document as { currentScript?: unknown }).currentScript;
+      }
+    }
+
+    function visiblePanels(root: ParentNode) {
+      return panels(root).filter((p) => getComputedStyle(p).display !== "none");
+    }
+
+    it("HTML do servidor: três painéis com texto, sem hidden e sem classe de esconder", () => {
+      const { host, cleanup } = mountServerHtml(renderToString(fullTabs));
+      try {
+        const section = host.querySelector("[data-content-tabs]")!;
+        expect(section).not.toHaveAttribute("data-tabs-ready");
+
+        const list = panels(host);
+        expect(list).toHaveLength(3);
+        for (const panel of list) {
+          expect(panel.textContent?.trim().length).toBeGreaterThan(0);
+          expect(panel).not.toHaveAttribute("hidden");
+          expect(panel.className).not.toMatch(/(^|[\s:])hidden(\s|$)/);
+          expect(getComputedStyle(panel).display).not.toBe("none");
+        }
+        expect(list.map((p) => p.textContent)).toEqual([
+          expect.stringContaining(mockDescription),
+          expect.stringContaining("Desenvolvimento Principal"),
+          expect.stringContaining("microsserviços"),
+        ]);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("sem script: cada painel mostra o seu título", () => {
+      const { host, cleanup } = mountServerHtml(renderToString(fullTabs));
+      try {
+        const headings = panels(host).map((panel) => panel.querySelector("h2"));
+        expect(headings.map((h) => h?.textContent?.trim())).toEqual([
+          "Descrição",
+          "Capítulos",
+          "Transcrição",
+        ]);
+        for (const h of headings) {
+          expect(getComputedStyle(h!).display).not.toBe("none");
+        }
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("o script em linha vem antes dos painéis e marca o contêiner", () => {
+      const { host, cleanup } = mountServerHtml(renderToString(fullTabs));
+      try {
+        const script = host.querySelector("script")!;
+        expect(script).toBeInTheDocument();
+        const firstPanel = panels(host)[0];
+        expect(
+          script.compareDocumentPosition(firstPanel) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+
+        // innerHTML não executa script: reexecuta com currentScript apontando para ele
+        Object.defineProperty(document, "currentScript", { value: script, configurable: true });
+        try {
+          new Function(script.textContent ?? "")();
+        } finally {
+          delete (document as { currentScript?: unknown }).currentScript;
+        }
+
+        const section = host.querySelector("[data-content-tabs]")!;
+        expect(section).toHaveAttribute("data-tabs-ready");
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("com o contêiner marcado: só o painel ativo visível e títulos recolhidos", () => {
+      const { host, cleanup } = mountServerHtml(renderToString(fullTabs));
+      try {
+        host.querySelector("[data-content-tabs]")!.setAttribute("data-tabs-ready", "");
+        const visible = panels(host).filter((p) => getComputedStyle(p).display !== "none");
+        expect(visible).toHaveLength(1);
+        expect(visible[0]).toHaveAttribute("data-state", "active");
+        expect(visible[0].textContent).toContain(mockDescription);
+        for (const h of host.querySelectorAll("[data-tab-heading]")) {
+          expect(getComputedStyle(h).display).toBe("none");
+        }
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("no navegador o React marca o contêiner e não renderiza o script", () => {
+      const style = document.createElement("style");
+      style.textContent = collapseCss;
+      document.head.appendChild(style);
+      try {
+        const { container } = render(fullTabs);
+        expect(container.querySelector("[data-content-tabs]")).toHaveAttribute("data-tabs-ready");
+        expect(container.querySelector("script")).toBeNull();
+
+        const visible = panels(container).filter((p) => getComputedStyle(p).display !== "none");
+        expect(visible).toHaveLength(1);
+
+        fireEvent.mouseDown(screen.getByRole("tab", { name: /transcrição/i }));
+        const afterClick = panels(container).filter((p) => getComputedStyle(p).display !== "none");
+        expect(afterClick).toHaveLength(1);
+        expect(afterClick[0].textContent).toContain("microsserviços");
+      } finally {
+        style.remove();
+      }
+    });
+  
+    it("?tab=transcricao: com o contêiner marcado, só a Transcrição visível", () => {
+      const { container } = render(
+        <ContentTabs
+          description={mockDescription}
+          chapters={mockChapters}
+          transcriptParagraphs={mockParagraphs}
+          initialTab="transcricao"
+        />
+      );
+      const style = document.createElement("style");
+      style.textContent = collapseCss;
+      document.head.appendChild(style);
+      try {
+        expect(container.querySelector("[data-content-tabs]")).toHaveAttribute("data-tabs-ready");
+        const visible = visiblePanels(container);
+        expect(visible).toHaveLength(1);
+        expect(visible[0].textContent).toContain("microsserviços");
+      } finally {
+        style.remove();
+      }
+    });
+
+    it.each([
+      ["inválido", "nao-existe"],
+      ["ausente", undefined],
+    ])("?tab= %s: com o contêiner marcado, só o primeiro painel visível", (_label, tab) => {
+      const { container } = render(
+        <ContentTabs
+          description={mockDescription}
+          chapters={mockChapters}
+          transcriptParagraphs={mockParagraphs}
+          initialTab={tab as ContentTabsProps["initialTab"]}
+        />
+      );
+      const style = document.createElement("style");
+      style.textContent = collapseCss;
+      document.head.appendChild(style);
+      try {
+        const visible = visiblePanels(container);
+        expect(visible).toHaveLength(1);
+        expect(visible[0].textContent).toContain(mockDescription);
+      } finally {
+        style.remove();
+      }
+    });
+
+    it("hidratação real: script executado antes, sem erro nem aviso, script sai e um painel visível", async () => {
+      const { host, cleanup } = mountServerHtml(renderToString(fullTabs));
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      const onRecoverableError = vi.fn();
+      let root: ReturnType<typeof hydrateRoot> | undefined;
+      try {
+        const script = host.querySelector("script")!;
+        runInlineScript(script);
+        expect(host.querySelector("[data-content-tabs]")).toHaveAttribute("data-tabs-ready");
+
+        await act(async () => {
+          root = hydrateRoot(host, fullTabs, { onRecoverableError });
+        });
+
+        expect(onRecoverableError).not.toHaveBeenCalled();
+        expect(consoleError).not.toHaveBeenCalled();
+        expect(host.querySelector("script")).toBeNull();
+        expect(host.querySelector("[data-content-tabs]")).toHaveAttribute("data-tabs-ready");
+        const visible = visiblePanels(host);
+        expect(visible).toHaveLength(1);
+        expect(visible[0].textContent).toContain(mockDescription);
+      } finally {
+        act(() => root?.unmount());
+        consoleError.mockRestore();
+        cleanup();
+      }
+    });
+
+    it("só descrição e transcrição: só esses painéis e títulos, script antes, um painel visível", () => {
+      const partial = (
+        <ContentTabs description={mockDescription} transcriptParagraphs={mockParagraphs} />
+      );
+      const { host, cleanup } = mountServerHtml(renderToString(partial));
+      try {
+        const list = panels(host);
+        expect(list).toHaveLength(2);
+        expect(list.map((p) => p.querySelector("h2")?.textContent?.trim())).toEqual([
+          "Descrição",
+          "Transcrição",
+        ]);
+        expect(host.querySelectorAll("[data-tab-heading]")).toHaveLength(2);
+        for (const panel of list) {
+          expect(getComputedStyle(panel).display).not.toBe("none");
+        }
+
+        const script = host.querySelector("script")!;
+        expect(
+          script.compareDocumentPosition(list[0]) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+
+        runInlineScript(script);
+        const visible = visiblePanels(host);
+        expect(visible).toHaveLength(1);
+        expect(visible[0].textContent).toContain(mockDescription);
+      } finally {
+        cleanup();
+      }
     });
   });
 });

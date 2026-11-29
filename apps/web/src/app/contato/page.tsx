@@ -4,12 +4,13 @@ import { Youtube, Instagram, Linkedin } from "lucide-react";
 import { Container } from "@/components/layout/container";
 import { Card } from "@/components/ui/card";
 import { ApplePodcastsIcon, SpotifyIcon } from "@/components/icons/social-icons";
-import { EXTERNAL_LINKS } from "@/lib/constants";
+import { DEFAULT_SOCIAL_IMAGE, EXTERNAL_LINKS } from "@/lib/constants";
 import { ContactForm } from "./contact-form";
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
 export const metadata: Metadata = {
+  robots: { index: true, follow: true },
   title: "Contato - Fale com o Podcast de Tecnologia",
   description:
     "Entre em contato com a equipe do podcast de tecnologia PPT Não Compila. Parcerias, patrocínios ou para trocar uma ideia sobre tech.",
@@ -20,6 +21,8 @@ export const metadata: Metadata = {
     title: "Contato | PPT Não Compila - Podcast de Tecnologia",
     description:
       "Entre em contato com a equipe do podcast de tecnologia PPT Não Compila. Parcerias, patrocínios ou para trocar uma ideia sobre tech.",
+    // Story 33.27: o openGraph da página substitui o do layout inteiro.
+    images: [DEFAULT_SOCIAL_IMAGE],
   },
 };
 

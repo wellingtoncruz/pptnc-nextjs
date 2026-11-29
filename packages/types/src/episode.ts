@@ -59,20 +59,54 @@ export interface EpisodeContentDetails {
 }
 
 /**
+ * Ponto principal do texto revisado do episódio (story 33.6)
+ */
+export interface EpisodeKeyPoint {
+  /** Minuto do ponto, em segundos */
+  time: number;
+  /** Texto do ponto */
+  text: string;
+}
+
+/**
+ * Texto do episódio gerado e revisado na IAra (`sitePackage`, story 33.3).
+ * O site só recebe o pacote quando ele está Revisado e bem formado (33.6).
+ */
+export interface EpisodeSitePackage {
+  /** Resumo em texto corrido */
+  summary: string;
+  /** Pontos principais, cada um com o minuto */
+  keyPoints: EpisodeKeyPoint[];
+  /** Texto sobre os convidados */
+  guestsText: string;
+}
+
+/**
  * Represents a podcast episode with all its metadata
  * Combines actual Datastore fields with derived/future fields
  */
 export interface Episode {
   /** Unique identifier for the episode (Firestore document ID = YouTube video ID) */
   id: string;
-  /** URL-friendly slug for the episode (future field, derived from title if not present) */
+  /** URL-friendly slug: o `slug` gravado pela IAra no episódio; sem ele, derivado do título */
   slug: string;
   /** Episode title */
   title: string;
   /** Episode description/summary */
   description: string;
-  /** Publication date */
+  /**
+   * Data de publicação: `effectivePublishedAt` do banco (gravada pelo Sync da
+   * IAra) ou, se faltar, `publishedAt`. Usada nos dados estruturados, no
+   * sitemap e no feed.
+   */
   publishedAt: Date;
+  /**
+   * Data mostrada na página e nos cards, e usada na ordenação das listas:
+   * a maior entre `publishedAt` e `scheduledPublishAt` (story 33.31).
+   */
+  displayDate: Date;
+  /** Data de agendamento do YouTube, gravada pelo site ao marcar `public` */
+  scheduledPublishAt?: Date;
   /** Episode duration in seconds */
   duration: number;
   /** YouTube video ID for embedding */
@@ -105,6 +139,11 @@ export interface Episode {
   guests: Guest[];
   /** List of topic slugs associated with this episode */
   topics: string[];
+  /**
+   * Texto revisado do episódio (story 33.6). Presente só quando o pacote da
+   * IAra está Revisado e bem formado; nunca nas listas.
+   */
+  sitePackage?: EpisodeSitePackage;
 }
 
 /**
@@ -118,6 +157,10 @@ export interface EpisodeEntity {
   description: string;
   /** Publication date as ISO string */
   publishedAt: string | Date | number;
+  /** Data de publicação gravada pelo Sync da IAra (Timestamp do Firestore) */
+  effectivePublishedAt?: unknown;
+  /** Data de agendamento gravada pelo site ao marcar `public` (story 33.31) */
+  scheduledPublishAt?: unknown;
   /** Duration in seconds */
   duration: number;
   /** YouTube playlist ID */
@@ -142,9 +185,9 @@ export interface EpisodeEntity {
   videoOwnerChannelTitle: string;
   /** Position in playlist */
   position: number;
-  // Future fields (optional)
-  /** URL-friendly slug (future) */
+  /** URL-friendly slug, gravado pela IAra (story 33.25); o site só lê */
   slug?: string;
+  // Future fields (optional)
   /** Spotify URL (future) */
   spotifyUrl?: string;
   /** Audio URL (future) */
@@ -157,4 +200,6 @@ export interface EpisodeEntity {
   videoType?: 'episode' | 'cut' | 'reel';
   /** Thumbnail stored in Firebase Storage (works for private/scheduled videos) */
   storageThumbnailUrl?: string;
+  /** Pacote do site gravado pela IAra (story 33.3); validado pelo site (33.6) */
+  sitePackage?: unknown;
 }

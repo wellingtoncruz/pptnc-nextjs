@@ -128,21 +128,6 @@ export function formatTimestamp(seconds: number): string {
 }
 
 /**
- * Groups transcript segments into paragraphs based on time gaps
- * Segments with gaps > 3 seconds or ending with sentence punctuation
- * are considered paragraph breaks
- *
- * @param segments - Array of transcript segments
- * @returns Array of paragraph strings
- */
-export function groupSegmentsIntoParagraphs(
-  segments: TranscriptSegment[]
-): string[] {
-  // Reuse the timestamp-preserving function and extract just the text
-  return groupSegmentsIntoParagraphsWithTimestamps(segments).map((p) => p.text);
-}
-
-/**
  * Represents a paragraph with its start timestamp
  */
 export interface TranscriptParagraph {
@@ -154,8 +139,9 @@ export interface TranscriptParagraph {
 
 /**
  * Groups transcript segments into paragraphs while preserving timestamps
- * Similar to groupSegmentsIntoParagraphs but includes the start time
- * of the first segment in each paragraph
+ * Segments with gaps > 3 seconds or ending with sentence punctuation
+ * are considered paragraph breaks; each paragraph keeps the start time
+ * of its first segment
  *
  * @param segments - Array of transcript segments
  * @returns Array of paragraphs with timestamps

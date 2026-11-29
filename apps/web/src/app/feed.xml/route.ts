@@ -1,9 +1,14 @@
 import { getEpisodes } from "@/lib/datastore/episodes";
+import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 import { escapeHtml } from "@/lib/utils";
 import { SITE_CONFIG, EXTERNAL_LINKS } from "@/lib/constants";
-import { logger } from "@/lib/logger";
 
 import type { Episode } from "@/types/episode";
+
+// Pré-gerado no build e regenerado a cada 1 h. `dynamic = "error"` faz o build
+// falhar se a rota deixar de ser estática, em vez de virar dinâmica em silêncio.
+export const revalidate = 3600;
+export const dynamic = "error";
 
 const BASE_URL =
   process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
@@ -17,6 +22,15 @@ function formatItunesDuration(seconds: number): string {
   const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
   return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
+}
+
+function publishedTime(episode: Episode): number {
+  const time = new Date(episode.publishedAt).getTime();
+  return isNaN(time) ? -Infinity : time;
+}
+
+function compareDesc(a: number, b: number): number {
+  return a === b ? 0 : a > b ? -1 : 1;
 }
 
 function buildEpisodeItem(episode: Episode): string {
@@ -37,14 +51,11 @@ function buildEpisodeItem(episode: Episode): string {
 }
 
 export async function GET(): Promise<Response> {
-  let episodes: Episode[] = [];
-  try {
-    episodes = await getEpisodes();
-  } catch (error) {
-    logger.warn("Failed to fetch episodes for RSS feed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  // Falha de leitura propaga: nunca um feed sem episódios.
+  const listed = await withTimeout(getEpisodes(), PAGE_DATA_TIMEOUT_MS, "feed.xml");
+  // Story 33.31: a lista vem ordenada pela data mostrada; o feed usa a data de
+  // publicação, então ordena por ela (mais nova primeiro). Data inválida por último.
+  const episodes = [...listed].sort((a, b) => compareDesc(publishedTime(a), publishedTime(b)));
 
   const lastBuildDate =
     episodes.length > 0
@@ -65,14 +76,14 @@ export async function GET(): Promise<Response> {
     <lastBuildDate>${lastBuildDate}</lastBuildDate>
     <atom:link href="${BASE_URL}/feed.xml" rel="self" type="application/rss+xml" />
     <itunes:author>${escapeHtml(SITE_CONFIG.name)}</itunes:author>
-    <itunes:image href="${BASE_URL}/logo.png" />
+    <itunes:image href="${BASE_URL}/icon-512x512.png" />
     <itunes:category text="Technology" />
     <itunes:explicit>false</itunes:explicit>
     <itunes:owner>
       <itunes:name>${escapeHtml(SITE_CONFIG.name)}</itunes:name>
     </itunes:owner>
     <image>
-      <url>${BASE_URL}/logo.png</url>
+      <url>${BASE_URL}/icon-512x512.png</url>
       <title>${escapeHtml(SITE_CONFIG.name)}</title>
       <link>${BASE_URL}</link>
     </image>

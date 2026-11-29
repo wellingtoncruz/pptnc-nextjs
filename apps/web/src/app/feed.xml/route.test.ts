@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/datastore/episodes", () => ({
@@ -14,6 +17,7 @@ function makeEpisode(overrides: Record<string, unknown> = {}) {
     title: "Episódio Teste",
     description: "Descrição do episódio",
     publishedAt: new Date("2026-02-15T10:00:00Z"),
+    displayDate: new Date("2026-02-15T10:00:00Z"),
     duration: 3661,
     youtubeId: "abc123",
     thumbnails: {
@@ -61,6 +65,17 @@ describe("RSS feed", () => {
     expect(body).toContain("<language>pt-br</language>");
     expect(body).toContain("<itunes:category text=\"Technology\" />");
     expect(body).toContain("<atom:link href=");
+  });
+
+  it("33.27: as duas imagens do canal apontam para /icon-512x512.png, que existe", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([]);
+
+    const body = await (await GET()).text();
+
+    expect(body).toMatch(/<itunes:image href="[^"]*\/icon-512x512\.png" \/>/);
+    expect(body).toMatch(/<image>\s*<url>[^<]*\/icon-512x512\.png<\/url>/);
+    expect(body).not.toContain("/logo.png");
+    expect(existsSync(path.resolve(__dirname, "../../../public/icon-512x512.png"))).toBe(true);
   });
 
   it("includes episode items with correct fields", async () => {
@@ -115,6 +130,46 @@ describe("RSS feed", () => {
     expect(body).toContain("<lastBuildDate>Sun, 01 Mar 2026 12:00:00 GMT</lastBuildDate>");
   });
 
+  it("33.31: pubDate e lastBuildDate usam publishedAt, não displayDate", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      makeEpisode({
+        slug: "agendado",
+        publishedAt: new Date("2026-11-20T12:00:00Z"),
+        displayDate: new Date("2026-12-02T10:00:00Z"),
+        scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+      }),
+    ] as unknown as Awaited<ReturnType<typeof getEpisodes>>);
+
+    const response = await GET();
+    const body = await response.text();
+
+    expect(body).toContain("<pubDate>Fri, 20 Nov 2026 12:00:00 GMT</pubDate>");
+    expect(body).toContain("<lastBuildDate>Fri, 20 Nov 2026 12:00:00 GMT</lastBuildDate>");
+    expect(body).not.toContain("02 Dec 2026");
+  });
+
+  it("33.31: lastBuildDate é a maior publicação e os itens saem por publicação", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      makeEpisode({
+        slug: "agendado",
+        publishedAt: new Date("2026-11-20T12:00:00Z"),
+        displayDate: new Date("2026-12-02T10:00:00Z"),
+        scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+      }),
+      makeEpisode({
+        slug: "publicado",
+        publishedAt: new Date("2026-11-25T10:00:30Z"),
+        displayDate: new Date("2026-11-25T10:00:30Z"),
+      }),
+    ] as unknown as Awaited<ReturnType<typeof getEpisodes>>);
+
+    const response = await GET();
+    const body = await response.text();
+
+    expect(body).toContain("<lastBuildDate>Wed, 25 Nov 2026 10:00:30 GMT</lastBuildDate>");
+    expect(body.indexOf("/episodios/publicado")).toBeLessThan(body.indexOf("/episodios/agendado"));
+  });
+
   it("returns empty channel when no episodes", async () => {
     vi.mocked(getEpisodes).mockResolvedValue([]);
 
@@ -125,15 +180,18 @@ describe("RSS feed", () => {
     expect(body).not.toContain("<item>");
   });
 
-  it("handles datastore errors gracefully", async () => {
+  // A rota responde erro (no build, o build falha), nunca um feed vazio.
+  it("propaga a falha de leitura", async () => {
     vi.mocked(getEpisodes).mockRejectedValue(new Error("unavailable"));
 
-    const response = await GET();
-    const body = await response.text();
+    await expect(GET()).rejects.toThrow("unavailable");
+  });
 
-    expect(response.status).toBe(200);
-    expect(body).toContain("<channel>");
-    expect(body).not.toContain("<item>");
+  it("é pré-gerada com regeneração de 1 h e falha o build se virar dinâmica", async () => {
+    const route = await import("./route");
+
+    expect(route.revalidate).toBe(3600);
+    expect(route.dynamic).toBe("error");
   });
 
   it("sets cache headers", async () => {

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { topicSlug } from "@/lib/topic-slug";
+
 /**
  * Middleware: HTTPS enforcement + Rate limiting
  *
@@ -46,10 +48,70 @@ function getRatelimiter() {
 // Routes that have rate limiting applied
 const RATE_LIMITED_PATHS = ["/contato", "/sugerir-pauta", "/api"];
 
-function isRateLimitedPath(pathname: string): boolean {
+// Fora do limite: a rota de revalidação exige chave (story 33.6) e recebe os
+// avisos da IAra, que saem todos do mesmo IP.
+const RATE_LIMIT_EXEMPT_PATHS = ["/api/revalidate"];
+
+export function isRateLimitedPath(pathname: string): boolean {
+  if (RATE_LIMIT_EXEMPT_PATHS.includes(pathname)) return false;
   return RATE_LIMITED_PATHS.some(
     (p) => pathname === p || pathname.startsWith(p + "/")
   );
+}
+
+/**
+ * `/episodios?topic=Nome` (com ou sem `page`) → 301 para `/temas/{slug}`.
+ * Não consulta o banco: o slug sai do nome recebido. Nome que não é tema cai
+ * numa página que responde 404.
+ */
+function redirectLegacyTopicFilter(request: NextRequest): NextResponse | null {
+  const { pathname, searchParams } = request.nextUrl;
+  if (pathname !== "/episodios") return null;
+  const topic = searchParams.get("topic")?.trim();
+  if (!topic) return null;
+  const slug = topicSlug(topic);
+  if (!slug) return null;
+
+  // Mantém os demais parâmetros (utm_* etc.); `topic` e `page` não valem no destino.
+  const url = request.nextUrl.clone();
+  url.pathname = `/temas/${slug}`;
+  url.searchParams.delete("topic");
+  url.searchParams.delete("page");
+  return NextResponse.redirect(url, 301);
+}
+
+/**
+ * Endereços antigos da paginação (33.24), sempre 301:
+ * - `/episodios?page=N` (N ≥ 2) → `/episodios/pagina/N`;
+ * - `/episodios?page=1` ou `page` inválido → `/episodios`;
+ * - `/episodios/pagina/1` → `/episodios`.
+ * Página além da última cai numa página que responde 404. Roda depois do
+ * redirecionamento de `?topic=`, que tem prioridade.
+ */
+function redirectLegacyPagination(request: NextRequest): NextResponse | null {
+  const { pathname, searchParams } = request.nextUrl;
+
+  if (pathname === "/episodios/pagina/1") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/episodios";
+    url.searchParams.delete("page");
+    return NextResponse.redirect(url, 301);
+  }
+
+  if (pathname !== "/episodios" || !searchParams.has("page")) return null;
+
+  const raw = searchParams.get("page")?.trim() ?? "";
+  const page = /^\d+$/.test(raw) ? Number(raw) : NaN;
+
+  // Mantém os demais parâmetros (utm_* etc.); `page` e `topic` não valem no
+  // destino. Um `topic` que chega aqui é vazio ou sem slug (o que tem slug já
+  // foi redirecionado acima) e é apagado.
+  const url = request.nextUrl.clone();
+  url.searchParams.delete("page");
+  url.searchParams.delete("topic");
+  url.pathname =
+    Number.isSafeInteger(page) && page >= 2 ? `/episodios/pagina/${page}` : "/episodios";
+  return NextResponse.redirect(url, 301);
 }
 
 export async function middleware(request: NextRequest) {
@@ -68,6 +130,16 @@ export async function middleware(request: NextRequest) {
     url.protocol = "https:";
     url.port = "";
     return NextResponse.redirect(url, 308);
+  }
+
+  const topicRedirect = redirectLegacyTopicFilter(request);
+  if (topicRedirect) {
+    return topicRedirect;
+  }
+
+  const paginationRedirect = redirectLegacyPagination(request);
+  if (paginationRedirect) {
+    return paginationRedirect;
   }
 
   // Rate limiting only applies to specific paths

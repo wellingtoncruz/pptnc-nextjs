@@ -9,6 +9,7 @@
 import { getFirestoreClient, COLLECTION_EPISODES } from "./client";
 import { parseSrtTimestamp } from "@/lib/transcript";
 import { logger } from "@/lib/logger";
+import { withTimeout, FIRESTORE_READ_TIMEOUT_MS } from "./with-timeout";
 
 import type { Chunk, Chapter } from "@/types";
 
@@ -33,6 +34,8 @@ function parseYouTubeTimestamp(timestamp: string): number {
  *
  * @param videoId - YouTube video ID
  * @returns Array of chapters sorted by time, empty array if none found
+ * @throws If Firestore cannot be read: "sem capítulos" (vazio) é diferente de
+ *   "não consegui ler" (erro); página incompleta não é gerada
  */
 export async function getChaptersByVideoId(videoId: string): Promise<Chapter[]> {
   if (!videoId?.trim()) {
@@ -44,7 +47,7 @@ export async function getChaptersByVideoId(videoId: string): Promise<Chapter[]> 
     const docRef = db.collection(COLLECTION_EPISODES).doc(videoId);
 
     // 1. Try flat "chapters" field on the document (IAra format)
-    const doc = await docRef.get();
+    const doc = await withTimeout(docRef.get(), FIRESTORE_READ_TIMEOUT_MS, "chapters.get");
     if (doc.exists) {
       const data = doc.data();
       const chapters = data?.chapters;
@@ -59,10 +62,11 @@ export async function getChaptersByVideoId(videoId: string): Promise<Chapter[]> 
     }
 
     // 2. Fallback: legacy chunks sub-collection
-    const snapshot = await docRef
-      .collection("chunks")
-      .orderBy("metadata.chunk_index", "asc")
-      .get();
+    const snapshot = await withTimeout(
+      docRef.collection("chunks").orderBy("metadata.chunk_index", "asc").get(),
+      FIRESTORE_READ_TIMEOUT_MS,
+      "chapters.chunks"
+    );
 
     if (snapshot.empty) {
       return [];
@@ -88,11 +92,11 @@ export async function getChaptersByVideoId(videoId: string): Promise<Chapter[]> 
       })
       .filter((chapter): chapter is Chapter => chapter !== null);
   } catch (error) {
-    logger.warn("Failed to fetch chapters for video", {
+    logger.error("Failed to read chapters for video", {
       service: "chunks",
       videoId,
       error: error instanceof Error ? error.message : String(error),
     });
-    return [];
+    throw error;
   }
 }

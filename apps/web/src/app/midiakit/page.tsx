@@ -16,6 +16,7 @@ import { Container } from "@/components/layout/container";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SpotifyIcon } from "@/components/icons/social-icons";
+import { DEFAULT_SOCIAL_IMAGE } from "@/lib/constants";
 // Números do mediakit dinâmico (Epic 30): a página exibe as MESMAS strings do
 // PDF publicado (doc mediakit/rendered), nunca uma formatação própria.
 import { getMediakitRendered } from "@/lib/datastore/mediakit";
@@ -23,6 +24,7 @@ import { getMediakitRendered } from "@/lib/datastore/mediakit";
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
 export const metadata: Metadata = {
+  robots: { index: true, follow: true },
   title: "Midiakit - Anuncie no Podcast de Tecnologia",
   description:
     "Conheça as métricas e alcance do podcast de tecnologia PPT Não Compila. Baixe nosso midiakit para parcerias e patrocínios.",
@@ -33,6 +35,8 @@ export const metadata: Metadata = {
     title: "Midiakit | PPT Não Compila - Podcast de Tecnologia",
     description:
       "Conheça as métricas e alcance do podcast de tecnologia PPT Não Compila. Baixe nosso midiakit para parcerias e patrocínios.",
+    // Story 33.27: o openGraph da página substitui o do layout inteiro.
+    images: [DEFAULT_SOCIAL_IMAGE],
   },
 };
 

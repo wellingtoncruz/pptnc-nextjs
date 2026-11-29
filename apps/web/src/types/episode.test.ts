@@ -18,6 +18,7 @@ describe("Episode type", () => {
       title: "Agile Trends 2022",
       description: "Descrição do episódio",
       publishedAt: new Date("2022-04-06"),
+      displayDate: new Date("2022-04-06"),
       duration: 596,
       youtubeId: "0dexQ7BDHME",
       thumbnails: {
@@ -62,6 +63,7 @@ describe("Episode type", () => {
       title: "Test Episode",
       description: "Test description",
       publishedAt: new Date(),
+      displayDate: new Date(),
       duration: 100,
       youtubeId: "test-id",
       thumbnails: {
@@ -112,6 +114,7 @@ describe("Episode type", () => {
       title: "Episódio com Convidado",
       description: "Entrevista",
       publishedAt: new Date(),
+      displayDate: new Date(),
       duration: 2400,
       youtubeId: "test-id",
       thumbnails: {

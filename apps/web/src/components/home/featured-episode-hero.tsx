@@ -35,7 +35,9 @@ export function FeaturedEpisodeHero({
         {/* Video Player Section + CTAs */}
         <div className="flex flex-col gap-4 min-w-0">
           <div className="relative aspect-video overflow-hidden rounded-lg">
+            {/* Home: miniatura com clique, de propósito (Story 33.28 só muda o episódio) */}
             <YouTubeEmbed
+              mode="thumbnail"
               youtubeId={episode.youtubeId}
               title={episode.title}
               thumbnailUrl={episode.thumbnailUrl}
@@ -77,7 +79,7 @@ export function FeaturedEpisodeHero({
 
           {/* Metadata */}
           <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-            <span>{formatDate(episode.publishedAt)}</span>
+            <span>{formatDate(episode.displayDate)}</span>
             {episode.duration > 0 && (
               <>
                 <span>•</span>

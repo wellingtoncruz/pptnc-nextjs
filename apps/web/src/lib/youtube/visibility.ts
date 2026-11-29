@@ -2,13 +2,23 @@ import { logger } from "@/lib/logger";
 
 export type RealVisibility = "public" | "unlisted" | "private-or-deleted";
 
+/**
+ * Estado de um vídeo na API. `publishAt` é a data de agendamento
+ * (`status.publishAt`), presente quando o vídeo está aberto para membros e
+ * agendado para o público geral (story 33.31).
+ */
+export interface YouTubeVisibility {
+  visibility: RealVisibility;
+  publishAt?: Date;
+}
+
 const YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3";
 const BATCH_SIZE = 50;
 const REQUEST_TIMEOUT_MS = 5000;
 
 interface YouTubeStatusItem {
   id: string;
-  status?: { privacyStatus?: string };
+  status?: { privacyStatus?: string; publishAt?: string };
 }
 
 interface YouTubeStatusResponse {
@@ -21,11 +31,13 @@ interface YouTubeStatusResponse {
  * API key only sees `public`/`unlisted`. `private` (scheduled) and `deleted`
  * videos do NOT appear in the response — both are collapsed into
  * `'private-or-deleted'`. That's enough to decide whether to show on the web.
+ * For `public`/`unlisted` videos, also returns `status.publishAt` when present
+ * and valid (same `part=status` call).
  */
 export async function fetchYouTubeVisibility(
   ids: string[]
-): Promise<Map<string, RealVisibility>> {
-  const result = new Map<string, RealVisibility>();
+): Promise<Map<string, YouTubeVisibility>> {
+  const result = new Map<string, YouTubeVisibility>();
   if (ids.length === 0) return result;
 
   const apiKey = process.env.YOUTUBE_API_KEY;
@@ -45,16 +57,25 @@ export async function fetchYouTubeVisibility(
     for (const item of data.items ?? []) {
       const ps = item.status?.privacyStatus;
       if (ps === "public" || ps === "unlisted") {
-        result.set(item.id, ps);
+        const info: YouTubeVisibility = { visibility: ps };
+        const publishAt = parsePublishAt(item.status?.publishAt);
+        if (publishAt) info.publishAt = publishAt;
+        result.set(item.id, info);
         seen.add(item.id);
       }
     }
     for (const id of batch) {
-      if (!seen.has(id)) result.set(id, "private-or-deleted");
+      if (!seen.has(id)) result.set(id, { visibility: "private-or-deleted" });
     }
   }
 
   return result;
+}
+
+function parsePublishAt(value: string | undefined): Date | undefined {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return isNaN(date.getTime()) ? undefined : date;
 }
 
 /**
@@ -63,7 +84,7 @@ export async function fetchYouTubeVisibility(
  */
 export async function fetchYouTubeVisibilitySafe(
   ids: string[]
-): Promise<Map<string, RealVisibility>> {
+): Promise<Map<string, YouTubeVisibility>> {
   try {
     return await fetchYouTubeVisibility(ids);
   } catch (error) {

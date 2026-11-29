@@ -29,3 +29,15 @@ export const SITE_CONFIG = {
   shortName: "PPTNC",
   description: "Podcast sobre tecnologia e transformação digital",
 } as const;
+
+/**
+ * Imagem padrão de compartilhamento (Story 33.27): toda página que não é de
+ * episódio. Episódio usa a miniatura do próprio vídeo (a página do episódio
+ * não usa esta constante). Também citada nos dados estruturados do site.
+ */
+export const DEFAULT_SOCIAL_IMAGE = {
+  url: "/og-image.png",
+  width: 1200,
+  height: 630,
+  alt: "Podcast PPT Não Compila",
+} as const;
