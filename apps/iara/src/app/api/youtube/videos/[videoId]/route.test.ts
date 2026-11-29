@@ -13,13 +13,39 @@ vi.mock('@/lib/firebase/tokens', () => ({
   refreshUserToken: vi.fn(),
   TokenRefreshError: class extends Error {},
 }))
+const h = vi.hoisted(() => ({ gateOpen: false, updateVideo: vi.fn() }))
 vi.mock('@/lib/youtube', () => ({
-  YouTubeClient: class {},
-  YouTubeAPIError: class extends Error {},
+  YouTubeClient: class {
+    updateVideo = h.updateVideo
+  },
+  YouTubeAPIError: class extends Error {
+    constructor(
+      public readonly code: string,
+      message: string,
+      public readonly status?: number
+    ) {
+      super(message)
+    }
+  },
 }))
+// Por padrão a trava real roda (bloqueia em DEV); `h.gateOpen` abre só para os
+// testes do caminho de sucesso (story 33.25).
+vi.mock('@/lib/youtube/publish-gate', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/youtube/publish-gate')>()
+  return {
+    ...actual,
+    getYoutubePublishGate: () =>
+      h.gateOpen ? Promise.resolve({ allowed: true }) : actual.getYoutubePublishGate(),
+  }
+})
+vi.mock('@/lib/site/assign-episode-slug', () => ({ assignEpisodeSlug: vi.fn() }))
 
 import { auth } from '@/lib/auth'
-import { getVideoAdmin } from '@/lib/firebase/videos-admin'
+import { getUserTokensWithExpiry } from '@/lib/firebase/tokens'
+import { getVideoAdmin, updateVideoAdmin } from '@/lib/firebase/videos-admin'
+import { log } from '@/lib/logger'
+import { assignEpisodeSlug } from '@/lib/site/assign-episode-slug'
+import { YouTubeAPIError } from '@/lib/youtube'
 
 import { PUT } from './route'
 
@@ -32,6 +58,7 @@ const ctx = (videoId: string) => ({ params: Promise.resolve({ videoId }) })
 describe('PUT /api/youtube/videos/[videoId] — trava de ambiente', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    h.gateOpen = false
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     mockAuth.mockResolvedValue({ user: { id: 'u1' } } as any)
   })
@@ -51,5 +78,77 @@ describe('PUT /api/youtube/videos/[videoId] — trava de ambiente', () => {
     mockAuth.mockResolvedValue(null)
     const res = await PUT(req({ title: 't', description: 'd', tags: ['x'] }), ctx('video-1'))
     expect(res.status).toBe(401)
+  })
+})
+
+describe('PUT /api/youtube/videos/[videoId] — slug do episódio (story 33.25)', () => {
+  const video = {
+    id: 'video-1',
+    title: 'Gestão de Produto',
+    status: 'ready',
+    videoType: 'episode',
+    youtubePrivacyStatus: 'private',
+  }
+  const body = { title: 'Gestão de Produto | PPT Não Compila', description: 'd', tags: ['x'] }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    h.gateOpen = true
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mockAuth.mockResolvedValue({ user: { id: 'u1' } } as any)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mockGetVideo.mockResolvedValue(video as any)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    vi.mocked(getUserTokensWithExpiry).mockResolvedValue({ accessToken: 'tok', needsRefresh: false } as any)
+    h.updateVideo.mockResolvedValue(undefined)
+    vi.mocked(assignEpisodeSlug).mockResolvedValue({ written: true, slug: 'gestao-de-produto' })
+  })
+
+  it('depois de marcar sent, grava o slug com o vídeo do documento', async () => {
+    const res = await PUT(req(body), ctx('video-1'))
+
+    expect(res.status).toBe(200)
+    expect(assignEpisodeSlug).toHaveBeenCalledWith('pptnc', video)
+    expect(vi.mocked(log)).toHaveBeenCalledWith(
+      'INFO',
+      'YouTube video updated successfully',
+      expect.objectContaining({ slugWritten: true, slugReason: null, slug: 'gestao-de-produto' })
+    )
+    const sentCallOrder = vi
+      .mocked(updateVideoAdmin)
+      .mock.calls.findIndex(([, , data]) => (data as { status?: string }).status === 'sent')
+    expect(sentCallOrder).toBeGreaterThanOrEqual(0)
+    expect(vi.mocked(updateVideoAdmin).mock.invocationCallOrder[sentCallOrder]).toBeLessThan(
+      vi.mocked(assignEpisodeSlug).mock.invocationCallOrder[0]
+    )
+  })
+
+  it('falha ao gravar o slug não desfaz o envio: 200, status sent, log de erro', async () => {
+    vi.mocked(assignEpisodeSlug).mockRejectedValue(new Error('firestore down'))
+
+    const res = await PUT(req(body), ctx('video-1'))
+
+    expect(res.status).toBe(200)
+    const statuses = vi.mocked(updateVideoAdmin).mock.calls.map(([, , data]) => (data as { status?: string }).status)
+    expect(statuses).toEqual(['sending', 'sent'])
+    expect(vi.mocked(log)).toHaveBeenCalledWith(
+      'ERROR',
+      expect.stringContaining('slug'),
+      expect.objectContaining({ podcastId: 'pptnc', videoId: 'video-1', error: 'firestore down' })
+    )
+    expect(vi.mocked(log)).toHaveBeenCalledWith(
+      'INFO',
+      'YouTube video updated successfully',
+      expect.objectContaining({ slugWritten: false, slugReason: 'error', slug: null })
+    )
+  })
+
+  it('envio que falha no YouTube não grava slug', async () => {
+    h.updateVideo.mockRejectedValue(new YouTubeAPIError('YOUTUBE_QUOTA', 'quota', 403))
+
+    const res = await PUT(req(body), ctx('video-1'))
+
+    expect(res.status).toBe(403)
+    expect(assignEpisodeSlug).not.toHaveBeenCalled()
   })
 })

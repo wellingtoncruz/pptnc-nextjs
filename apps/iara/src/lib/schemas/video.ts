@@ -342,6 +342,10 @@ export const VideoSchema = z.object({
   // Data de agendamento (`status.publishAt`) gravada pelo SITE ao marcar o vídeo
   // como público (story 33.31). O sync a usa para reler a data real de publicação.
   scheduledPublishAt: TimestampSchema.optional().catch(undefined),
+  // Endereço do episódio no site (story 33.25). Gravado pela IAra no envio ao
+  // YouTube (`lib/site/assign-episode-slug.ts`); o site só lê. Não muda depois
+  // de o episódio ficar público.
+  slug: z.string().optional().catch(undefined),
 
   // Campos gerados por IA
   // Phase 1 returns { critique, highlights, suggestions } but only 'critique' is persisted.

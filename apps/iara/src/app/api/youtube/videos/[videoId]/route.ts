@@ -16,6 +16,7 @@
  * Also updates:
  * - Video status to 'sent' on success
  * - Video status to 'ready' on error (no change)
+ * - Episode `slug` (Story 33.25), best-effort after 'sent'
  *
  * @see Story 4.10 - Fase 8 - Atualizar YouTube
  */
@@ -33,6 +34,7 @@ import {
 import { getVideoAdmin, updateVideoAdmin } from '@/lib/firebase/videos-admin'
 import { PODCAST_ID } from '@/lib/firebase/config'
 import { log } from '@/lib/logger'
+import { assignEpisodeSlug } from '@/lib/site/assign-episode-slug'
 import { YouTubeAPIError, YouTubeClient } from '@/lib/youtube'
 import { getYoutubePublishGate } from '@/lib/youtube/publish-gate'
 import { transition, canTransition } from '@/lib/video-state-machine/transitions'
@@ -172,6 +174,21 @@ export async function PUT(
       const sentStatus = transition(sendingStatus, 'success')
       await updateVideoAdmin(PODCAST_ID, videoId, { status: sentStatus })
 
+      // Story 33.25: grava o slug do episódio a partir do título do DOCUMENTO
+      // (o `title` do corpo traz o sufixo "| nome do podcast"). Falha aqui não
+      // desfaz o envio: o vídeo fica "enviado" e o erro vai para o log.
+      let slugResult: Awaited<ReturnType<typeof assignEpisodeSlug>> | { written: false; reason: 'error' }
+      try {
+        slugResult = await assignEpisodeSlug(PODCAST_ID, video)
+      } catch (slugError) {
+        slugResult = { written: false, reason: 'error' }
+        log('ERROR', 'Failed to assign episode slug after YouTube update', {
+          podcastId: PODCAST_ID,
+          videoId,
+          error: slugError instanceof Error ? slugError.message : String(slugError),
+        })
+      }
+
       log('INFO', 'YouTube video updated successfully', {
         userId,
         videoId,
@@ -179,6 +196,9 @@ export async function PUT(
         descriptionLength: description.length,
         tagCount: tags.length,
         newStatus: sentStatus,
+        slugWritten: slugResult.written,
+        slugReason: 'reason' in slugResult ? slugResult.reason : null,
+        slug: 'slug' in slugResult ? slugResult.slug : null,
       })
 
       return NextResponse.json({
