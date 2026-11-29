@@ -77,6 +77,7 @@ describe("app/temas/[slug]", () => {
   it("título, description e canonical próprios", async () => {
     const metadata = await generateMetadata(props("inteligencia-artificial"));
 
+    expect(metadata.robots).toEqual({ index: true, follow: true });
     expect(metadata.title).toBe("Episódios sobre Inteligência Artificial");
     expect(metadata.description).toContain("3 episódios");
     expect(metadata.description).toContain("Inteligência Artificial");
@@ -93,6 +94,7 @@ describe("app/temas/[slug]", () => {
   it("metadata de slug desconhecido não lança", async () => {
     const metadata = await generateMetadata(props("xyz"));
     expect(metadata.title).toBe("Tema não encontrado");
+    expect(metadata.robots).toBeUndefined();
   });
 
   it("h1 com o nome do tema, quantidade e todos os episódios na ordem recebida", async () => {

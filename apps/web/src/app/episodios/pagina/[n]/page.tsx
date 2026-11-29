@@ -51,6 +51,7 @@ export async function generateMetadata({ params }: NumberedPageProps): Promise<M
   const socialTitle = `Episódios - Página ${page} | PPT Não Compila - Podcast de Tecnologia`;
 
   return {
+    robots: { index: true, follow: true },
     title,
     description,
     alternates: {

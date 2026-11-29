@@ -6,6 +6,7 @@ import { SuggestionForm } from "./suggestion-form";
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
 export const metadata: Metadata = {
+  robots: { index: true, follow: true },
   title: "Sugerir Pauta para o Podcast de Tecnologia",
   description:
     "Sugira uma pauta para o podcast de tecnologia PPT Não Compila. Queremos ouvir suas ideias sobre IA, cloud, carreira tech e transformação digital!",

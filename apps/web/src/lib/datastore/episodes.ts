@@ -262,10 +262,10 @@ export async function getEpisodeBySlug(slug: string): Promise<Episode | null> {
  * Use this only on episode detail pages where transcript is needed
  *
  * @param slug - The URL-friendly slug of the episode
- * @returns The episode with transcript if found, null otherwise
- * @throws If Firestore cannot be read (list or document). If the document is
- *   missing after the list was read, returns the list version (without
- *   transcript) instead of throwing.
+ * @returns The episode with transcript if found; null when the slug is not in
+ *   the list or the document is missing after the list was read (the page
+ *   answers 404).
+ * @throws If Firestore cannot be read (list or document).
  */
 export async function getEpisodeBySlugWithTranscript(slug: string): Promise<Episode | null> {
   // First find the episode ID from cache (fast)
@@ -280,8 +280,10 @@ export async function getEpisodeBySlugWithTranscript(slug: string): Promise<Epis
     const docRef = db.collection(COLLECTION_EPISODES).doc(cachedEpisode.youtubeId);
     const doc = await withTimeout(docRef.get(), FIRESTORE_READ_TIMEOUT_MS, "episodes.get");
 
+    // Story 33.1: documento apagado depois de a lista ser lida = episódio
+    // inexistente (404), nunca a página sem transcrição.
     if (!doc.exists) {
-      return cachedEpisode; // Fallback to cached version
+      return null;
     }
 
     return mapDocumentToEpisode(doc.id, doc.data()!, db, true);

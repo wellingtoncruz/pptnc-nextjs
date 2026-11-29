@@ -108,10 +108,12 @@ describe("/episodios/pagina/[n]", () => {
     expect(m4.title).not.toBe(m3.title);
     expect(m4.alternates?.canonical).not.toBe(m3.alternates?.canonical);
     expect(m3.openGraph?.url).toBe("/episodios/pagina/3");
+    expect(m3.robots).toEqual({ index: true, follow: true });
   });
 
   it.each(["999", "abc"])("metadata de %s não é de página válida", async (n) => {
     const m = await generateMetadata(params(n));
     expect(m.alternates).toBeUndefined();
+    expect(m.robots).toBeUndefined();
   });
 });

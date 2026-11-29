@@ -11,6 +11,7 @@ import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout"
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
 export const metadata: Metadata = {
+  robots: { index: true, follow: true },
   alternates: {
     canonical: baseUrl,
   },

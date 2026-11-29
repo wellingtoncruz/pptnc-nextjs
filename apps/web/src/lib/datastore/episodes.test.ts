@@ -577,14 +577,16 @@ describe("getEpisodeBySlugWithTranscript", () => {
     expect(mockDocGet).not.toHaveBeenCalled();
   });
 
-  it("documento ausente depois da lista: devolve a versão da lista, como antes", async () => {
+  // Story 33.1: documento apagado depois de a lista ser lida responde 404,
+  // nunca a página sem transcrição.
+  it("documento ausente depois da lista: devolve null", async () => {
     const slug = await slugOfListedEpisode();
     mockDocGet.mockResolvedValue({ exists: false, id: "0dexQ7BDHME", data: () => undefined });
 
     const episode = await getEpisodeBySlugWithTranscript(slug);
 
-    expect(episode?.id).toBe("0dexQ7BDHME");
-    expect(episode?.transcriptSrt).toBeUndefined();
+    expect(mockDocGet).toHaveBeenCalledWith("0dexQ7BDHME");
+    expect(episode).toBeNull();
   });
 
   it("lança quando a leitura do documento falha (não volta sem transcrição)", async () => {

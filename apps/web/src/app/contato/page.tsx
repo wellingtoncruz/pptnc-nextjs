@@ -10,6 +10,7 @@ import { ContactForm } from "./contact-form";
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
 export const metadata: Metadata = {
+  robots: { index: true, follow: true },
   title: "Contato - Fale com o Podcast de Tecnologia",
   description:
     "Entre em contato com a equipe do podcast de tecnologia PPT Não Compila. Parcerias, patrocínios ou para trocar uma ideia sobre tech.",

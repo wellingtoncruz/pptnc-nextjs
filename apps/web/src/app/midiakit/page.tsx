@@ -23,6 +23,7 @@ import { getMediakitRendered } from "@/lib/datastore/mediakit";
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
 export const metadata: Metadata = {
+  robots: { index: true, follow: true },
   title: "Midiakit - Anuncie no Podcast de Tecnologia",
   description:
     "Conheça as métricas e alcance do podcast de tecnologia PPT Não Compila. Baixe nosso midiakit para parcerias e patrocínios.",

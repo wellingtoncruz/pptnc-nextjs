@@ -67,10 +67,8 @@ export const metadata: Metadata = {
       "application/rss+xml": "/feed.xml",
     },
   },
-  robots: {
-    index: true,
-    follow: true,
-  },
+  // Story 33.1: sem `robots` global. Cada página declara o seu (index, follow)
+  // e a resposta 404 sai só com o `noindex` do Next: uma única meta robots.
 };
 
 export const viewport: Viewport = {

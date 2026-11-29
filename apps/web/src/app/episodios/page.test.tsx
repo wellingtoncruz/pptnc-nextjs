@@ -94,6 +94,7 @@ describe("EpisodesPage", () => {
   it("metadata com canonical /episodios e revalidate de 1 h", () => {
     expect(metadata.title).toBe("Todos os Episódios do Podcast de Tecnologia");
     expect(String(metadata.alternates?.canonical)).toMatch(/\/episodios$/);
+    expect(metadata.robots).toEqual({ index: true, follow: true });
     expect(revalidate).toBe(3600);
     expect(dynamic).toBe("error");
   });

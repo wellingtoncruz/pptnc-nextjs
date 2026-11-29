@@ -66,3 +66,30 @@ describe.each([
     expect(source).not.toContain(api);
   });
 });
+
+/**
+ * Story 33.1: uma única meta `robots` por resposta. O Next injeta `noindex` em
+ * toda resposta 404; um `robots` no layout somaria uma segunda meta
+ * (`index, follow`) à 404. Por isso o layout não declara `robots` e cada página
+ * declara o seu. Página nova sem `robots` sairia sem a meta: a guarda falha.
+ */
+describe("uma única meta robots", () => {
+  it("app/layout.tsx não declara robots", () => {
+    const source = stripComments(readFileSync(path.join(APP_DIR, "layout.tsx"), "utf8"));
+    expect(source).not.toMatch(/\brobots\s*:/);
+  });
+
+  const pages = listFiles(APP_DIR).filter((file) => path.basename(file) === "page.tsx");
+
+  it("a guarda encontra as páginas (não fica vazia por engano)", () => {
+    expect(pages.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it.each(pages.map((file) => path.relative(APP_DIR, file)))(
+    "app/%s declara robots: { index: true, follow: true }",
+    (relative) => {
+      const source = stripComments(readFileSync(path.join(APP_DIR, relative), "utf8"));
+      expect(source).toMatch(/robots:\s*\{\s*index:\s*true,\s*follow:\s*true\s*\}/);
+    }
+  );
+});

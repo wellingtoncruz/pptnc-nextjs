@@ -44,6 +44,7 @@ export async function generateMetadata({ params }: TopicPageProps): Promise<Meta
   const description = `${episodesLabel(topic.count)} do PPT Não Compila sobre ${topic.name}: entrevistas com especialistas do podcast de tecnologia.`;
 
   return {
+    robots: { index: true, follow: true },
     title,
     description,
     alternates: {

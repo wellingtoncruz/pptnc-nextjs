@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { cache } from "react";
 
 import type { Metadata } from "next";
 
@@ -6,7 +7,6 @@ import { Container } from "@/components/layout/container";
 import { EpisodeYouTubeWrapper } from "@/components/episode";
 import { EpisodeJsonLd } from "@/components/seo";
 import {
-  getEpisodeBySlug,
   getEpisodeBySlugWithTranscript,
   getEpisodes,
   getRelatedEpisodes,
@@ -14,6 +14,14 @@ import {
 import { getChaptersByVideoId } from "@/lib/datastore/chunks";
 import { resolveSpotifyUrl } from "@/lib/spotify/resolve-url";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
+
+/**
+ * Story 33.1: metadata e página leem o episódio pela mesma leitura, memoizada
+ * por requisição. Quando a página responde 404 (slug fora da lista ou
+ * documento ausente), o metadata também não acha o episódio e não declara
+ * `robots`: a 404 sai só com o `noindex` do Next.
+ */
+const loadEpisode = cache((slug: string) => getEpisodeBySlugWithTranscript(slug));
 
 interface EpisodePageProps {
   params: Promise<{
@@ -50,7 +58,7 @@ export async function generateMetadata({
 }: EpisodePageProps): Promise<Metadata> {
   const { slug } = await params;
   const episode = await withTimeout(
-    getEpisodeBySlug(slug),
+    loadEpisode(slug),
     PAGE_DATA_TIMEOUT_MS,
     `episode-metadata ${slug}`
   );
@@ -75,6 +83,7 @@ export async function generateMetadata({
     `Assista ao episodio ${episode.title} do PPT Nao Compila`;
 
   return {
+    robots: { index: true, follow: true },
     title: episode.title,
     description,
     alternates: {
@@ -109,7 +118,7 @@ export async function generateMetadata({
  * publication date, duration, and topics
  */
 async function loadEpisodePageData(slug: string) {
-  const episode = await getEpisodeBySlugWithTranscript(slug);
+  const episode = await loadEpisode(slug);
   if (!episode) {
     return null;
   }

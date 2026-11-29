@@ -5,7 +5,6 @@ import type { Episode } from "@/types";
 
 // Mock datastore before importing the page
 vi.mock("@/lib/datastore/episodes", () => ({
-  getEpisodeBySlug: vi.fn(),
   getEpisodeBySlugWithTranscript: vi.fn(),
   getEpisodes: vi.fn(),
   getRelatedEpisodes: vi.fn().mockResolvedValue([]),
@@ -27,7 +26,6 @@ vi.mock("next/navigation", () => ({
 // Import after mocks are set up
 import EpisodePage, { generateStaticParams, generateMetadata, dynamic, revalidate } from "./page";
 import {
-  getEpisodeBySlug,
   getEpisodeBySlugWithTranscript,
   getEpisodes,
 } from "@/lib/datastore/episodes";
@@ -279,12 +277,13 @@ describe("generateMetadata", () => {
       slug: "my-episode",
       thumbnailUrl: "https://example.com/thumb.jpg",
     });
-    vi.mocked(getEpisodeBySlug).mockResolvedValue(mockEpisode);
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(mockEpisode);
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "my-episode" }),
     });
 
+    expect(metadata.robots).toEqual({ index: true, follow: true });
     expect(metadata.title).toBe("My Episode Title");
     expect(metadata.description).toBe("My episode description");
     expect(metadata.openGraph?.title).toBe("My Episode Title");
@@ -295,7 +294,7 @@ describe("generateMetadata", () => {
     const longDescription =
       "This is a very long description that exceeds 160 characters. It needs to be truncated for SEO purposes because meta descriptions should be concise and to the point for search engines to display properly.";
     const mockEpisode = createMockEpisode({ description: longDescription });
-    vi.mocked(getEpisodeBySlug).mockResolvedValue(mockEpisode);
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(mockEpisode);
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "test" }),
@@ -310,17 +309,18 @@ describe("generateMetadata", () => {
   });
 
   it("returns fallback title for invalid episode", async () => {
-    vi.mocked(getEpisodeBySlug).mockResolvedValue(null);
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(null);
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "invalid" }),
     });
 
     expect(metadata.title).toBe("Episodio nao encontrado");
+    expect(metadata.robots).toBeUndefined();
   });
 
   it("propaga a falha de leitura", async () => {
-    vi.mocked(getEpisodeBySlug).mockRejectedValue(new Error("firestore down"));
+    vi.mocked(getEpisodeBySlugWithTranscript).mockRejectedValue(new Error("firestore down"));
 
     await expect(
       generateMetadata({ params: Promise.resolve({ slug: "test" }) })
@@ -329,7 +329,7 @@ describe("generateMetadata", () => {
 
   it("uses fallback og-image when no thumbnail", async () => {
     const mockEpisode = createMockEpisode({ thumbnailUrl: "" });
-    vi.mocked(getEpisodeBySlug).mockResolvedValue(mockEpisode);
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(mockEpisode);
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "test" }),
@@ -344,7 +344,7 @@ describe("generateMetadata", () => {
       title: "Episode Title",
       description: "",
     });
-    vi.mocked(getEpisodeBySlug).mockResolvedValue(mockEpisode);
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(mockEpisode);
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "test" }),
@@ -357,7 +357,7 @@ describe("generateMetadata", () => {
 
   it("includes Twitter card metadata", async () => {
     const mockEpisode = createMockEpisode();
-    vi.mocked(getEpisodeBySlug).mockResolvedValue(mockEpisode);
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(mockEpisode);
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "test" }),
