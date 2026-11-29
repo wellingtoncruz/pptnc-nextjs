@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Container } from "@/components/layout/container";
 import { EpisodeCard } from "@/components/episode/episode-card";
 import { TopicFilter } from "@/components/episode/topic-filter";
+import { DEFAULT_SOCIAL_IMAGE } from "@/lib/constants";
 import { getEpisodesByTopic, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
@@ -54,10 +55,12 @@ export async function generateMetadata({ params }: TopicPageProps): Promise<Meta
       title: `${title} | PPT Não Compila - Podcast de Tecnologia`,
       description,
       url: `/temas/${topic.slug}`,
+      images: [DEFAULT_SOCIAL_IMAGE],
     },
     twitter: {
       title: `${title} | PPT Não Compila - Podcast de Tecnologia`,
       description,
+      images: [DEFAULT_SOCIAL_IMAGE.url],
     },
   };
 }

@@ -63,6 +63,22 @@ describe("HomePage", () => {
     await expect(HomePage()).rejects.toThrow("firestore down");
   });
 
+  it("33.27: um bloco JSON-LD com WebSite, Organization e PodcastSeries", async () => {
+    vi.mocked(getLatestEpisode).mockResolvedValue(episode("1"));
+    vi.mocked(getEpisodes).mockResolvedValue([episode("1")]);
+
+    const { container } = render(await HomePage());
+
+    const scripts = container.querySelectorAll('script[type="application/ld+json"]');
+    expect(scripts).toHaveLength(1);
+    const data = JSON.parse(scripts[0].innerHTML);
+    expect(data["@graph"].map((n: { "@type": string }) => n["@type"])).toEqual([
+      "WebSite",
+      "Organization",
+      "PodcastSeries",
+    ]);
+  });
+
   it("regenera a cada 1 h e falha o build se virar dinâmica", () => {
     expect(revalidate).toBe(3600);
     expect(dynamic).toBe("error");

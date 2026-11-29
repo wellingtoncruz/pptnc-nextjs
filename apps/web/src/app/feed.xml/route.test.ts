@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/datastore/episodes", () => ({
@@ -62,6 +65,17 @@ describe("RSS feed", () => {
     expect(body).toContain("<language>pt-br</language>");
     expect(body).toContain("<itunes:category text=\"Technology\" />");
     expect(body).toContain("<atom:link href=");
+  });
+
+  it("33.27: as duas imagens do canal apontam para /icon-512x512.png, que existe", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([]);
+
+    const body = await (await GET()).text();
+
+    expect(body).toMatch(/<itunes:image href="[^"]*\/icon-512x512\.png" \/>/);
+    expect(body).toMatch(/<image>\s*<url>[^<]*\/icon-512x512\.png<\/url>/);
+    expect(body).not.toContain("/logo.png");
+    expect(existsSync(path.resolve(__dirname, "../../../public/icon-512x512.png"))).toBe(true);
   });
 
   it("includes episode items with correct fields", async () => {

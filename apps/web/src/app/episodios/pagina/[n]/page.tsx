@@ -6,6 +6,8 @@ import {
   parsePageParam,
   totalPagesFor,
 } from "@/components/episode/episode-list-page";
+import { CollectionJsonLd } from "@/components/seo";
+import { DEFAULT_SOCIAL_IMAGE } from "@/lib/constants";
 import { getEpisodesCount } from "@/lib/datastore/episodes";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
@@ -34,6 +36,18 @@ export const dynamic = "error";
 const DESCRIPTION =
   "Explore +200 episódios do podcast de tecnologia PPT Não Compila. Entrevistas com especialistas sobre IA, cloud, carreira tech e transformação digital.";
 
+function getBaseUrl(): string {
+  return process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
+}
+
+/** Título e descrição da página N, os mesmos no metadata e no JSON-LD. */
+function pageText(page: number, totalPages: number): { title: string; description: string } {
+  return {
+    title: `Todos os Episódios do Podcast de Tecnologia - Página ${page}`,
+    description: `${DESCRIPTION} Página ${page} de ${totalPages}.`,
+  };
+}
+
 export async function generateMetadata({ params }: NumberedPageProps): Promise<Metadata> {
   const { n } = await params;
   const page = parsePageParam(n);
@@ -45,9 +59,8 @@ export async function generateMetadata({ params }: NumberedPageProps): Promise<M
     return { title: "Página não encontrada" };
   }
 
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
-  const title = `Todos os Episódios do Podcast de Tecnologia - Página ${page}`;
-  const description = `${DESCRIPTION} Página ${page} de ${totalPages}.`;
+  const baseUrl = getBaseUrl();
+  const { title, description } = pageText(page, totalPages);
   const socialTitle = `Episódios - Página ${page} | PPT Não Compila - Podcast de Tecnologia`;
 
   return {
@@ -61,10 +74,12 @@ export async function generateMetadata({ params }: NumberedPageProps): Promise<M
       title: socialTitle,
       description,
       url: `/episodios/pagina/${page}`,
+      images: [DEFAULT_SOCIAL_IMAGE],
     },
     twitter: {
       title: socialTitle,
       description,
+      images: [DEFAULT_SOCIAL_IMAGE.url],
     },
   };
 }
@@ -81,5 +96,17 @@ export default async function NumberedEpisodesPage({ params }: NumberedPageProps
     notFound();
   }
 
-  return <EpisodeListPage {...data} />;
+  const { title, description } = pageText(page, data.totalPages);
+  return (
+    <>
+      {/* Story 33.27: CollectionPage ligada ao WebSite */}
+      <CollectionJsonLd
+        baseUrl={getBaseUrl()}
+        path={`/episodios/pagina/${page}`}
+        name={title}
+        description={description}
+      />
+      <EpisodeListPage {...data} />
+    </>
+  );
 }

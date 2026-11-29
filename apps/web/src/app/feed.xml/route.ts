@@ -76,14 +76,14 @@ export async function GET(): Promise<Response> {
     <lastBuildDate>${lastBuildDate}</lastBuildDate>
     <atom:link href="${BASE_URL}/feed.xml" rel="self" type="application/rss+xml" />
     <itunes:author>${escapeHtml(SITE_CONFIG.name)}</itunes:author>
-    <itunes:image href="${BASE_URL}/logo.png" />
+    <itunes:image href="${BASE_URL}/icon-512x512.png" />
     <itunes:category text="Technology" />
     <itunes:explicit>false</itunes:explicit>
     <itunes:owner>
       <itunes:name>${escapeHtml(SITE_CONFIG.name)}</itunes:name>
     </itunes:owner>
     <image>
-      <url>${BASE_URL}/logo.png</url>
+      <url>${BASE_URL}/icon-512x512.png</url>
       <title>${escapeHtml(SITE_CONFIG.name)}</title>
       <link>${BASE_URL}</link>
     </image>

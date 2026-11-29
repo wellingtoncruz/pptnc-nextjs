@@ -100,6 +100,28 @@ describe("/episodios/pagina/[n]", () => {
     await expect(NumberedEpisodesPage(params("2"))).rejects.toThrow("firestore down");
   });
 
+  it("33.27: og:image e twitter:image na imagem padrão", async () => {
+    const m = await generateMetadata(params("3"));
+    expect(m.openGraph?.images).toEqual([
+      { url: "/og-image.png", width: 1200, height: 630, alt: "Podcast PPT Não Compila" },
+    ]);
+    expect(m.twitter?.images).toEqual(["/og-image.png"]);
+  });
+
+  it("33.27: um bloco JSON-LD CollectionPage da própria página, ligado ao WebSite", async () => {
+    const { container } = render(await NumberedEpisodesPage(params("3")));
+    const m = await generateMetadata(params("3"));
+
+    const scripts = container.querySelectorAll('script[type="application/ld+json"]');
+    expect(scripts).toHaveLength(1);
+    const data = JSON.parse(scripts[0].innerHTML);
+    expect(data["@type"]).toBe("CollectionPage");
+    expect(data.name).toBe(m.title);
+    expect(data.description).toBe(m.description);
+    expect(data.url).toMatch(/\/episodios\/pagina\/3$/);
+    expect(data.isPartOf).toMatchObject({ "@type": "WebSite", "@id": expect.stringMatching(/\/#website$/) });
+  });
+
   it("metadata com título e canonical próprios por página", async () => {
     const m3 = await generateMetadata(params("3"));
     const m4 = await generateMetadata(params("4"));

@@ -86,6 +86,14 @@ describe("app/temas/[slug]", () => {
     );
   });
 
+  it("33.27: og:image e twitter:image na imagem padrão", async () => {
+    const metadata = await generateMetadata(props("gestao"));
+    expect(metadata.openGraph?.images).toEqual([
+      { url: "/og-image.png", width: 1200, height: 630, alt: "Podcast PPT Não Compila" },
+    ]);
+    expect(metadata.twitter?.images).toEqual(["/og-image.png"]);
+  });
+
   it("description no singular para um episódio", async () => {
     const metadata = await generateMetadata(props("gestao"));
     expect(metadata.description).toMatch(/^1 episódio do/);

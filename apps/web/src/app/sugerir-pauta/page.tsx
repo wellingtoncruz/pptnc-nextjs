@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { Container } from "@/components/layout/container";
+import { DEFAULT_SOCIAL_IMAGE } from "@/lib/constants";
 import { SuggestionForm } from "./suggestion-form";
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
@@ -17,6 +18,8 @@ export const metadata: Metadata = {
     title: "Sugerir Pauta | PPT Não Compila - Podcast de Tecnologia",
     description:
       "Sugira uma pauta para o podcast de tecnologia PPT Não Compila. Queremos ouvir suas ideias sobre IA, cloud, carreira tech e transformação digital!",
+    // Story 33.27: o openGraph da página substitui o do layout inteiro.
+    images: [DEFAULT_SOCIAL_IMAGE],
   },
 };
 

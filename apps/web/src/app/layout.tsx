@@ -6,6 +6,7 @@ import { Header } from "@/components/layout/header";
 import { Sponsors } from "@/components/layout/sponsors";
 import { Footer } from "@/components/layout/footer";
 import { Toaster } from "@/components/ui/sonner";
+import { DEFAULT_SOCIAL_IMAGE } from "@/lib/constants";
 
 import "./globals.css";
 
@@ -47,20 +48,13 @@ export const metadata: Metadata = {
     siteName: "PPT Não Compila",
     title: "PPT Não Compila - Podcast de Tecnologia e Transformação Digital",
     description: "O podcast de tecnologia brasileiro com +200 episódios sobre transformação digital, carreira tech, IA e inovação.",
-    images: [
-      {
-        url: "/og-image.png",
-        width: 1200,
-        height: 630,
-        alt: "Podcast PPT Não Compila",
-      },
-    ],
+    images: [DEFAULT_SOCIAL_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
     title: "PPT Não Compila - Podcast de Tecnologia",
     description: "O podcast de tecnologia brasileiro com +200 episódios sobre transformação digital, carreira tech, IA e inovação.",
-    images: ["/og-image.png"],
+    images: [DEFAULT_SOCIAL_IMAGE.url],
   },
   alternates: {
     types: {

@@ -92,6 +92,29 @@ describe("EpisodesPage", () => {
     mockGetTopicsWithEpisodes.mockResolvedValue([]);
   });
 
+  it("33.27: og:image e twitter:image na imagem padrão", () => {
+    expect(metadata.openGraph?.images).toEqual([
+      { url: "/og-image.png", width: 1200, height: 630, alt: "Podcast PPT Não Compila" },
+    ]);
+    expect(metadata.twitter?.images).toEqual(["/og-image.png"]);
+  });
+
+  it("33.27: um bloco JSON-LD CollectionPage ligado ao WebSite", async () => {
+    mockGetEpisodes.mockResolvedValue([createMockEpisode("1", "Ep 1")] as never);
+    mockGetEpisodesCount.mockResolvedValue(1);
+
+    const { container } = render(await EpisodesPage());
+
+    const scripts = container.querySelectorAll('script[type="application/ld+json"]');
+    expect(scripts).toHaveLength(1);
+    const data = JSON.parse(scripts[0].innerHTML);
+    expect(data["@type"]).toBe("CollectionPage");
+    expect(data.name).toBe(metadata.title);
+    expect(data.description).toBe(metadata.description);
+    expect(data.url).toMatch(/\/episodios$/);
+    expect(data.isPartOf).toMatchObject({ "@type": "WebSite", "@id": expect.stringMatching(/\/#website$/) });
+  });
+
   it("metadata com canonical /episodios e revalidate de 1 h", () => {
     expect(metadata.title).toBe("Todos os Episódios do Podcast de Tecnologia");
     expect(String(metadata.alternates?.canonical)).toMatch(/\/episodios$/);
