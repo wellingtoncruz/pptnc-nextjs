@@ -13,6 +13,7 @@ interface PodcastFeatures {
   socialMedia: boolean
   adwords: boolean
   newsletter: boolean
+  site: boolean
   llmDebugMode: boolean
   socialPublish: boolean
   thumbnailGeneration: boolean
@@ -49,6 +50,7 @@ export function FeaturesSettingsForm({ features }: FeaturesSettingsFormProps) {
   const [socialMedia, setSocialMedia] = useState(features.socialMedia)
   const [adwords, setAdwords] = useState(features.adwords)
   const [newsletter, setNewsletter] = useState(features.newsletter)
+  const [site, setSite] = useState(features.site)
   const [llmDebugMode, setLlmDebugMode] = useState(features.llmDebugMode)
   const [socialPublish, setSocialPublish] = useState(features.socialPublish)
   const [thumbnailGeneration, setThumbnailGeneration] = useState(features.thumbnailGeneration)
@@ -58,7 +60,7 @@ export function FeaturesSettingsForm({ features }: FeaturesSettingsFormProps) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  type FeatureKey = 'editorial' | 'news' | 'includeLivestreams' | 'socialMedia' | 'adwords' | 'newsletter' | 'llmDebugMode' | 'socialPublish' | 'thumbnailGeneration' | 'extraImagesGeneration' | 'youtubePublish' | 'syncRemovesDeletedVideos'
+  type FeatureKey = 'editorial' | 'news' | 'includeLivestreams' | 'socialMedia' | 'adwords' | 'newsletter' | 'site' | 'llmDebugMode' | 'socialPublish' | 'thumbnailGeneration' | 'extraImagesGeneration' | 'youtubePublish' | 'syncRemovesDeletedVideos'
   const setters: Record<FeatureKey, (v: boolean) => void> = {
     editorial: setEditorial,
     news: setNews,
@@ -66,6 +68,7 @@ export function FeaturesSettingsForm({ features }: FeaturesSettingsFormProps) {
     socialMedia: setSocialMedia,
     adwords: setAdwords,
     newsletter: setNewsletter,
+    site: setSite,
     llmDebugMode: setLlmDebugMode,
     socialPublish: setSocialPublish,
     thumbnailGeneration: setThumbnailGeneration,
@@ -75,7 +78,7 @@ export function FeaturesSettingsForm({ features }: FeaturesSettingsFormProps) {
   }
 
   async function handleToggle(key: FeatureKey, value: boolean) {
-    const updated = { editorial, news, includeLivestreams, socialMedia, adwords, newsletter, llmDebugMode, socialPublish, thumbnailGeneration, extraImagesGeneration, youtubePublish, syncRemovesDeletedVideos, [key]: value }
+    const updated = { editorial, news, includeLivestreams, socialMedia, adwords, newsletter, site, llmDebugMode, socialPublish, thumbnailGeneration, extraImagesGeneration, youtubePublish, syncRemovesDeletedVideos, [key]: value }
 
     setters[key](value)
 
@@ -188,6 +191,21 @@ export function FeaturesSettingsForm({ features }: FeaturesSettingsFormProps) {
             id="feature-newsletter"
             checked={newsletter}
             onCheckedChange={(value) => handleToggle('newsletter', value)}
+            disabled={saving}
+          />
+        </div>
+
+        <div className="flex items-center justify-between">
+          <div className="space-y-0.5">
+            <Label htmlFor="feature-site">Site</Label>
+            <p className="text-xs text-muted-foreground">
+              Habilita a aba Site para gerar o texto dos episódios publicado no site
+            </p>
+          </div>
+          <Switch
+            id="feature-site"
+            checked={site}
+            onCheckedChange={(value) => handleToggle('site', value)}
             disabled={saving}
           />
         </div>

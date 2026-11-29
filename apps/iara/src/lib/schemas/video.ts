@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { TimestampSchema } from './podcast'
+import { SitePackageStatusSchema } from './site-package'
 
 /**
  * Video Status schema - validates VideoStatus union type.
@@ -523,4 +524,7 @@ export const VideoSummarySchema = z.object({
 
   // Embedding control flag (Epic 17 — Video Embeddings)
   hasEmbedding: z.boolean().optional(),
+
+  // Estado do pacote do site (Epic 33, story 33.4). Ausente = Novo.
+  sitePackageStatus: SitePackageStatusSchema.optional(),
 })

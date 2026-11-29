@@ -530,6 +530,11 @@ export const PodcastSchema = z.object({
     adwords: z.boolean().default(false),
     /** Enable newsletter generation section. Default: false (hidden until explicitly enabled). */
     newsletter: z.boolean().default(false),
+    /**
+     * Habilita a aba Site (Epic 33, story 33.4): geração do texto dos episódios
+     * para o site público. Default: false (oculta até ser ligada).
+     */
+    site: z.boolean().default(false),
     /** Enable LLM debug mode: logs prompts and responses to Firestore. Default: false. */
     llmDebugMode: z.boolean().default(false),
     /** Enable scheduled publishing to social networks. Default: false. */

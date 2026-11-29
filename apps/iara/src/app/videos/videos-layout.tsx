@@ -18,6 +18,7 @@ import { SocialLayout } from '@/components/social/social-layout'
 import { AdwordsLayout } from '@/components/adwords/adwords-layout'
 import { DebugLogsLayout } from '@/components/debug/debug-logs-layout'
 import { NewsletterLayout } from '@/components/newsletter/newsletter-layout'
+import { SiteLayout } from '@/components/site/site-layout'
 import { ScheduledPostsPanel } from '@/components/scheduled-posts/scheduled-posts-panel'
 import { useVideos } from '@/hooks/use-videos'
 import { useCurrentUser } from '@/hooks/use-current-user'
@@ -41,7 +42,7 @@ export function VideosLayout({ userName }: VideosLayoutProps) {
   const currentView = searchParams.get('view')
 
   // Podcast feature toggles (editorial, news, socialMedia, adwords, newsletter, llmDebugMode, thumbnailGeneration)
-  const [podcastFeatures, setPodcastFeatures] = useState<{ editorial?: boolean; news?: boolean; socialMedia?: boolean; adwords?: boolean; newsletter?: boolean; socialPublish?: boolean; llmDebugMode?: boolean; thumbnailGeneration?: boolean; extraImagesGeneration?: boolean }>()
+  const [podcastFeatures, setPodcastFeatures] = useState<{ editorial?: boolean; news?: boolean; socialMedia?: boolean; adwords?: boolean; newsletter?: boolean; site?: boolean; socialPublish?: boolean; llmDebugMode?: boolean; thumbnailGeneration?: boolean; extraImagesGeneration?: boolean }>()
   // Máximo de convidados do podcast (Informações do Podcast); ausente = padrão no wizard.
   const [maxGuests, setMaxGuests] = useState<number | undefined>()
   const [enabledSocialNetworks, setEnabledSocialNetworks] = useState<string[]>([])
@@ -196,6 +197,15 @@ export function VideosLayout({ userName }: VideosLayoutProps) {
     }
   }, [currentView, podcastFeatures?.newsletter, router])
 
+  // Aba Site (Epic 33, story 33.4): mesma regra da depuração — "carregando"
+  // não é "desligado"; o redirecionamento é em efeito, nunca no render.
+  const siteViewDenied = featuresLoaded && podcastFeatures?.site !== true
+  useEffect(() => {
+    if (currentView === 'site' && siteViewDenied) {
+      router.replace('/videos')
+    }
+  }, [currentView, siteViewDenied, router])
+
   // Aba de depuração: só redireciona depois de saber a resposta. Redirecionar
   // durante o render tratava "carregando" como "desligado": um F5 na aba caía
   // em /videos e, no servidor, estourava `location is not defined` (out/2026).
@@ -314,6 +324,37 @@ export function VideosLayout({ userName }: VideosLayoutProps) {
           </div>
           <div className="flex-1 overflow-hidden">
             <NewsletterLayout />
+          </div>
+        </div>
+      </LLMProcessingProvider>
+    )
+  }
+
+  // Aba Site (Epic 33, story 33.4), no padrão do bloco da newsletter
+  if (currentView === 'site') {
+    if (!featuresLoaded) {
+      return (
+        <div className="flex h-screen">
+          <div className="shrink-0">
+            <Sidebar userName={userName} features={podcastFeatures} enabledSocialNetworks={enabledSocialNetworks} llmConfig={llmConfig} />
+          </div>
+          <div className="flex-1 flex items-center justify-center">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+          </div>
+        </div>
+      )
+    }
+    if (siteViewDenied) {
+      return null
+    }
+    return (
+      <LLMProcessingProvider>
+        <div className="flex h-screen">
+          <div className="shrink-0">
+            <Sidebar userName={userName} features={podcastFeatures} enabledSocialNetworks={enabledSocialNetworks} llmConfig={llmConfig} />
+          </div>
+          <div className="flex-1 overflow-hidden">
+            <SiteLayout />
           </div>
         </div>
       </LLMProcessingProvider>

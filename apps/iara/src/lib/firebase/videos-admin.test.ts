@@ -782,6 +782,60 @@ describe('videos-admin.ts - Admin SDK operations', () => {
       expect(result.data.map((v) => v.id)).toEqual(['agendado', 'publicado', 'publicado-depois', 'antigo'])
     })
 
+    // Epic 33, story 33.4 — aba Site: Revisado sai da fila antes da paginação.
+    it('sitePending: lê o estado do pacote, exclui os Revisados e pagina só os que ficam', async () => {
+      mockGet.mockResolvedValueOnce({
+        empty: false,
+        docs: [
+          light('novo', '2026-05-01', { videoType: 'episode' }),
+          light('revisado', '2026-04-01', { videoType: 'episode', sitePackage: { status: 'reviewed' } }),
+          light('rascunho', '2026-03-01', { videoType: 'episode', sitePackage: { status: 'draft' } }),
+          light('revisado-2', '2026-02-01', { videoType: 'episode', sitePackage: { status: 'reviewed' } }),
+        ],
+      })
+      mockGetAll.mockImplementation(async (...refs: Array<{ id: string }>) =>
+        refs.map((r) => full(r.id, r.id === 'rascunho' ? { sitePackage: { status: 'draft' } } : {}))
+      )
+
+      const result = await getVideosForDisplayAdmin('pptnc', { page: 1, limit: 1, sitePending: true })
+
+      expect(mockSelect).toHaveBeenCalledWith('publishedAt', 'effectivePublishedAt', 'videoType', 'status', 'sitePackage.status')
+      expect(result.data.map((v) => v.id)).toEqual(['novo'])
+      expect(result.pagination).toEqual({ page: 1, limit: 1, totalCount: 2, totalPages: 2 })
+
+      mockGet.mockResolvedValueOnce({
+        empty: false,
+        docs: [light('rascunho', '2026-03-01', { videoType: 'episode', sitePackage: { status: 'draft' } })],
+      })
+      const page = await getVideosForDisplayAdmin('pptnc', { sitePending: true })
+      expect(page.data[0].sitePackageStatus).toBe('draft')
+    })
+
+    it('sem sitePending: Revisados continuam na lista e o resumo traz o estado do pacote', async () => {
+      mockGet.mockResolvedValueOnce({
+        empty: false,
+        docs: [light('revisado', '2026-04-01', { sitePackage: { status: 'reviewed' } }), light('novo', '2026-03-01')],
+      })
+      mockGetAll.mockImplementation(async (...refs: Array<{ id: string }>) =>
+        refs.map((r) => full(r.id, r.id === 'revisado' ? { sitePackage: { status: 'reviewed' } } : {}))
+      )
+
+      const result = await getVideosForDisplayAdmin('pptnc', {})
+
+      expect(result.data.map((v) => [v.id, v.sitePackageStatus])).toEqual([['revisado', 'reviewed'], ['novo', undefined]])
+    })
+
+    it('estado do pacote fora de draft/reviewed vira Novo (undefined)', async () => {
+      mockGet.mockResolvedValueOnce({ empty: false, docs: [light('estranho', '2026-04-01')] })
+      mockGetAll.mockImplementation(async (...refs: Array<{ id: string }>) =>
+        refs.map((r) => full(r.id, { sitePackage: { status: 'publicado' } }))
+      )
+
+      const result = await getVideosForDisplayAdmin('pptnc', {})
+
+      expect(result.data[0].sitePackageStatus).toBeUndefined()
+    })
+
     it('página além do fim: não lê nenhum documento inteiro', async () => {
       mockGet.mockResolvedValueOnce({ empty: false, docs: [light('v1', '2026-01-01')] })
 

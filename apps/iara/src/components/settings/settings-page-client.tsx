@@ -389,6 +389,7 @@ export function SettingsPageClient({ podcast, socialNetworks }: SettingsPageClie
             socialMedia: podcast.features?.socialMedia ?? false,
             adwords: podcast.features?.adwords ?? false,
             newsletter: podcast.features?.newsletter ?? false,
+            site: podcast.features?.site ?? false,
             llmDebugMode: podcast.features?.llmDebugMode ?? false,
             socialPublish: podcast.features?.socialPublish ?? false,
             thumbnailGeneration: podcast.features?.thumbnailGeneration ?? false,

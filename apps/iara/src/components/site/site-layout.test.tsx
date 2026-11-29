@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { render, screen } from '@/test-utils'
+import userEvent from '@testing-library/user-event'
+
+import type { VideoSummary } from '@/types/video'
+
+const mockPush = vi.fn()
+let mockSearchParams = new URLSearchParams()
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => mockSearchParams,
+  useRouter: () => ({ push: mockPush }),
+  usePathname: () => '/videos',
+}))
+
+let mockVideos: VideoSummary[] = []
+const mockRefresh = vi.fn()
+const mockUseVideos = vi.fn()
+vi.mock('@/hooks/use-videos', () => ({
+  useVideos: (...args: unknown[]) => {
+    mockUseVideos(...args)
+    return {
+      videos: mockVideos,
+      isLoading: false,
+      error: null,
+      refresh: mockRefresh,
+      page: 1,
+      totalPages: 1,
+      setPage: vi.fn(),
+    }
+  },
+}))
+
+vi.mock('@/contexts', () => ({
+  useLLMProcessing: () => ({ isProcessing: false, startProcessing: vi.fn(), stopProcessing: vi.fn() }),
+}))
+
+vi.mock('./site-work-panel', () => ({
+  SiteWorkPanel: ({ videoId, onGenerated }: { videoId: string; onGenerated?: () => void }) => (
+    <div data-testid="site-work-panel">
+      SiteWorkPanel {videoId}
+      <button onClick={onGenerated}>gerou</button>
+    </div>
+  ),
+}))
+
+import { SiteLayout } from './site-layout'
+
+const episode = (id: string, overrides: Partial<VideoSummary> = {}): VideoSummary => ({
+  id,
+  title: `Episódio ${id}`,
+  duration: 3600,
+  status: 'sent',
+  videoType: 'episode',
+  transcriptionSRT: 'srt',
+  ...overrides,
+})
+
+describe('SiteLayout', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockSearchParams = new URLSearchParams('view=site')
+    mockVideos = [episode('ep-1'), episode('ep-2', { sitePackageStatus: 'draft' })]
+  })
+
+  it('pede só episódios, sem filtro de status, e só os pendentes do site por padrão', () => {
+    render(<SiteLayout />)
+
+    expect(mockUseVideos).toHaveBeenCalledWith({ statusFilter: 'all', typeFilter: 'episode', sitePending: true })
+    expect(screen.getByLabelText('Mostrar revisados')).toHaveAttribute('data-state', 'unchecked')
+  })
+
+  it('com showReviewed=1 na URL, a chave aparece ligada e a lista traz os Revisados', () => {
+    mockSearchParams = new URLSearchParams('view=site&showReviewed=1')
+    render(<SiteLayout />)
+
+    expect(mockUseVideos).toHaveBeenCalledWith({ statusFilter: 'all', typeFilter: 'episode', sitePending: false })
+    expect(screen.getByLabelText('Mostrar revisados')).toHaveAttribute('data-state', 'checked')
+  })
+
+  it('ligar a chave grava na URL, mantendo a seleção', async () => {
+    const user = userEvent.setup()
+    mockSearchParams = new URLSearchParams('view=site&selected=ep-2')
+    render(<SiteLayout />)
+
+    await user.click(screen.getByLabelText('Mostrar revisados'))
+
+    expect(mockPush).toHaveBeenCalledWith('/videos?view=site&selected=ep-2&showReviewed=1')
+  })
+
+  it('clicar na linha seleciona pela URL, mantendo a chave', async () => {
+    const user = userEvent.setup()
+    mockSearchParams = new URLSearchParams('view=site&showReviewed=1')
+    render(<SiteLayout />)
+
+    await user.click(screen.getByRole('option', { name: 'Episódio ep-1' }))
+
+    expect(mockPush).toHaveBeenCalledWith('/videos?view=site&selected=ep-1&showReviewed=1')
+  })
+
+  it('sem seleção: mostra o convite para selecionar', () => {
+    render(<SiteLayout />)
+
+    expect(screen.getByText('Selecione um episódio para gerar o texto do site')).toBeInTheDocument()
+    expect(screen.queryByTestId('site-work-panel')).not.toBeInTheDocument()
+  })
+
+  it('com seleção: abre a área de trabalho e recarrega a lista ao fim da geração', async () => {
+    const user = userEvent.setup()
+    mockSearchParams = new URLSearchParams('view=site&selected=ep-2')
+    render(<SiteLayout />)
+
+    expect(screen.getByTestId('site-work-panel')).toHaveTextContent('SiteWorkPanel ep-2')
+    await user.click(screen.getByRole('button', { name: 'gerou' }))
+    expect(mockRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('a lista mostra o selo do pacote', () => {
+    render(<SiteLayout />)
+
+    expect(screen.getAllByTestId('site-package-badge').map((b) => b.textContent)).toEqual(['novo', 'rascunho'])
+  })
+})

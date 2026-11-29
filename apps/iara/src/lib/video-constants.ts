@@ -29,3 +29,23 @@ export const typeLabels: Record<VideoType, string> = {
   cut: 'corte',
   reel: 'reel',
 }
+
+/**
+ * Selo do pacote do site (Epic 33, story 33.4). Mostra o estado do TEXTO DO
+ * SITE, não o status do vídeo. Cores decididas pelo Wellington em 28/11
+ * ("Essas cores."): Novo e Rascunho iguais aos selos "novo" e "rascunho" dos
+ * vídeos; Revisado igual a "enviado".
+ */
+export type SitePackageBadgeStatus = 'new' | 'draft' | 'reviewed'
+
+export const sitePackageStatusColors: Record<SitePackageBadgeStatus, string> = {
+  new: statusColors.new,
+  draft: statusColors.draft,
+  reviewed: statusColors.sent,
+}
+
+export const sitePackageStatusLabels: Record<SitePackageBadgeStatus, string> = {
+  new: 'novo',
+  draft: 'rascunho',
+  reviewed: 'revisado',
+}

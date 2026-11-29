@@ -556,6 +556,22 @@ describe('PodcastSchema features defaults', () => {
   })
 
   // ===========================================================================
+  // Epic 33 / Story 33.4 — site feature flag
+  // ===========================================================================
+
+  it('defaults site to false when not provided (Epic 33)', () => {
+    const withFeatures = { ...validPodcast, features: { editorial: true, news: true, includeLivestreams: false } }
+    const result = PodcastSchema.parse(withFeatures)
+    expect(result.features?.site).toBe(false)
+  })
+
+  it('preserves site true when explicitly set (Epic 33)', () => {
+    const withSite = { ...validPodcast, features: { editorial: true, news: true, includeLivestreams: false, site: true } }
+    const result = PodcastSchema.parse(withSite)
+    expect(result.features?.site).toBe(true)
+  })
+
+  // ===========================================================================
   // Epic 28 — extraImagesGeneration feature flag
   // ===========================================================================
 
