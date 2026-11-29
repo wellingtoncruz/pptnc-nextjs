@@ -339,6 +339,9 @@ export const VideoSchema = z.object({
   // Data que ordena as listas (out/2026): agendamento do YouTube, senão a publicação real.
   // `publishedAt` fica congelado no dia do sync; este campo acompanha o YouTube.
   effectivePublishedAt: TimestampSchema.optional().catch(undefined),
+  // Data de agendamento (`status.publishAt`) gravada pelo SITE ao marcar o vídeo
+  // como público (story 33.31). O sync a usa para reler a data real de publicação.
+  scheduledPublishAt: TimestampSchema.optional().catch(undefined),
 
   // Campos gerados por IA
   // Phase 1 returns { critique, highlights, suggestions } but only 'critique' is persisted.
