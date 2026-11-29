@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Loader2 } from 'lucide-react'
 
+import { SaveStatusIndicator } from '@/components/settings/save-status-indicator'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { SiteNotifyState } from '@/hooks/use-site-package'
 import type { SiteTopicIntroView, SiteTopicView } from '@/hooks/use-site-topics'
+import { useAutoSave } from '@/hooks/use-auto-save'
 import { runAsyncJob } from '@/lib/jobs/run-async-job'
 import { log } from '@/lib/logger'
 import { SITE_TOPIC_INTRO_MAX_LENGTH } from '@/lib/schemas/site-package'
@@ -23,11 +25,19 @@ interface SiteTopicEditorProps {
    * `topic`). Lança em falha.
    */
   onRefresh: () => Promise<void>
-  /** Introdução gravada pelo "Salvar revisão" (atualiza a lista sem reler). */
+  /** Introdução gravada pelo "Salvar revisão" ou pela guarda do Rascunho (atualiza a lista sem reler). */
   onIntroSaved: (intro: SiteTopicIntroView) => void
-  /** Avisa se há edição ainda não salva (para confirmar a saída). */
-  onDirtyChange?: (dirty: boolean) => void
+  /**
+   * Avisa se há edição ainda não gravada. No Rascunho com texto válido, vem
+   * junto `flush`, que grava a edição pendente: quem troca de tema grava e
+   * segue sem perguntar. Sem `flush` (inválido, ou Revisado), a saída pede
+   * confirmação.
+   */
+  onDirtyChange?: (dirty: boolean, flush?: () => Promise<void>) => void
 }
+
+/** Debounce da guarda automática do Rascunho (mesmo dos episódios). */
+export const SITE_TOPIC_AUTOSAVE_DELAY_MS = 1500
 
 function topicPath(topicId: string): string {
   return `/api/site/topics/${encodeURIComponent(topicId)}`
@@ -61,8 +71,9 @@ export function validateTopicIntroText(text: string): string | undefined {
   return undefined
 }
 
+/** Muda só com nova geração ou nova revisão (não com a guarda do Rascunho). */
 function introVersion(intro: SiteTopicIntroView | null): string {
-  return intro ? `${intro.status}|${intro.generatedAt}|${intro.reviewedAt ?? ''}|${intro.text}` : ''
+  return intro ? `${intro.status}|${intro.generatedAt}|${intro.reviewedAt ?? ''}` : ''
 }
 
 /**
@@ -72,6 +83,9 @@ function introVersion(intro: SiteTopicIntroView | null): string {
  * - Novo: "Gerar".
  * - Rascunho e Revisado: "Regerar" (com confirmação) e "Salvar revisão" no
  *   cabeçalho; a introdução editável.
+ * - Rascunho: a edição válida é guardada automaticamente (decisão do
+ *   Wellington de 29/11, "igual aos episódios"); no Revisado, só no
+ *   "Salvar revisão".
  * - "Salvar revisão" grava como Revisado e só então o servidor avisa o site;
  *   falha no aviso fica à vista, com "Tentar de novo".
  * - Regerar um Revisado volta para Rascunho e avisa o site (o texto sai dele).
@@ -91,19 +105,68 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
 
   // Texto em edição; volta ao gravado quando a introdução muda (geração, revisão).
   const [text, setText] = useState(intro?.text ?? '')
+  // O que está gravado no banco (para saber se há edição não gravada).
+  const [persistedText, setPersistedText] = useState(intro?.text ?? '')
   const [version, setVersion] = useState(introVersion(intro))
   const currentVersion = introVersion(intro)
   if (currentVersion !== version) {
     setVersion(currentVersion)
     setText(intro?.text ?? '')
+    setPersistedText(intro?.text ?? '')
   }
 
-  const isDirty = !!intro && text !== intro.text
+  const isDraft = intro?.status === 'draft'
   const validationError = intro ? validateTopicIntroText(text) : undefined
+  const validText = validationError ? null : text.trim()
+  const isDirty = !!intro && (validText ?? text) !== persistedText
+
+  // Guarda automática só no Rascunho, e só de texto válido.
+  const [autoSaveValue, setAutoSaveValue] = useState<string | null>(intro?.text ?? null)
+  const introRef = useRef(intro)
+  const onIntroSavedRef = useRef(onIntroSaved)
+  useEffect(() => {
+    introRef.current = intro
+    onIntroSavedRef.current = onIntroSaved
+  }, [intro, onIntroSaved])
+  const saveDraftCallback = useCallback(async (value: string | null) => {
+    if (value === null) return
+    const response = await fetch(topicPath(topic.id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: value }),
+    })
+    if (!response.ok) {
+      throw new Error(await readErrorMessage(response, 'Falha ao guardar a introdução do tema'))
+    }
+    setPersistedText(value)
+    const current = introRef.current
+    if (current) onIntroSavedRef.current({ ...current, text: value })
+  }, [topic.id])
+  const { saveStatus, save: flushSave, resetValue } = useAutoSave(
+    autoSaveValue,
+    saveDraftCallback,
+    SITE_TOPIC_AUTOSAVE_DELAY_MS
+  )
+
+  // Nova geração ou revisão: o gravado passa a ser o texto novo.
+  useEffect(() => {
+    resetValue(introRef.current?.text ?? null)
+  }, [version, resetValue])
+
+  // `flush` estável para quem troca de tema: sempre grava o valor atual.
+  const flushRef = useRef(flushSave)
+  useEffect(() => {
+    flushRef.current = flushSave
+  }, [flushSave])
+  const flushForLeave = useCallback(() => flushRef.current({ rethrow: true }), [])
+  const canFlushOnLeave = isDraft && validText !== null
 
   useEffect(() => {
-    onDirtyChange?.(isDirty)
-  }, [isDirty, onDirtyChange])
+    onDirtyChange?.(isDirty, isDirty && canFlushOnLeave ? flushForLeave : undefined)
+  }, [isDirty, canFlushOnLeave, flushForLeave, onDirtyChange])
+
+  const [isFlushing, setIsFlushing] = useState(false)
+  const isSaveBusy = isDraft && (saveStatus === 'pending' || saveStatus === 'saving' || isFlushing)
 
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
@@ -185,13 +248,28 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
       return
     }
 
+    if (isDraft) {
+      // Guarda a edição pendente antes de mudar o estado; falhou, não muda.
+      setIsFlushing(true)
+      try {
+        await flushSave({ rethrow: true })
+      } catch (err) {
+        setReviewError(
+          `Não foi possível guardar a edição; o texto continua Rascunho. ${err instanceof Error ? err.message : ''}`.trim()
+        )
+        return
+      } finally {
+        setIsFlushing(false)
+      }
+    }
+
     setIsReviewing(true)
     setNotify({ status: 'idle' })
     try {
       const response = await fetch(`${topicPath(topic.id)}/review`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text: validText }),
       })
       if (!response.ok) {
         setReviewError(await readErrorMessage(response, 'Falha ao salvar a revisão'))
@@ -231,7 +309,7 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
     }
   }
 
-  const busy = isGenerating || isReviewing
+  const busy = isGenerating || isReviewing || isFlushing
 
   return (
     <div data-testid="site-topic-editor" className="flex h-full flex-col">
@@ -242,7 +320,7 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
           <SitePackageBadge status={intro?.status} />
           {intro && (
             <>
-              <Button size="sm" variant="outline" onClick={() => setIsRegenerateOpen(true)} disabled={busy}>
+              <Button size="sm" variant="outline" onClick={() => setIsRegenerateOpen(true)} disabled={busy || isSaveBusy}>
                 Regerar
               </Button>
               <Button size="sm" onClick={handleSaveReview} disabled={busy}>
@@ -289,10 +367,19 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
                 {notify.status === 'ok' && <span className="text-green-500"> · Site atualizado</span>}
                 {notify.status === 'sending' && ' · Avisando o site…'}
               </p>
-              {isDirty && (
-                <p data-testid="site-topic-unsaved" className="text-xs text-amber-500">
-                  Alterações não salvas: o texto só é gravado no &quot;Salvar revisão&quot;
-                </p>
+              {isDraft ? (
+                <div data-testid="site-topic-save-status" className="flex items-center gap-2">
+                  <SaveStatusIndicator status={saveStatus} />
+                  {saveStatus === 'error' && (
+                    <p role="status" className="text-xs text-destructive">Erro ao guardar a edição</p>
+                  )}
+                </div>
+              ) : (
+                isDirty && (
+                  <p data-testid="site-topic-unsaved" className="text-xs text-amber-500">
+                    Alterações não salvas: o site só muda no &quot;Salvar revisão&quot;
+                  </p>
+                )
               )}
             </div>
 
@@ -348,8 +435,10 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
                 id="site-topic-intro"
                 value={text}
                 onChange={(e) => {
+                  const next = e.target.value
                   setReviewError(null)
-                  setText(e.target.value)
+                  setText(next)
+                  if (isDraft && !validateTopicIntroText(next)) setAutoSaveValue(next.trim())
                 }}
                 aria-invalid={!!validationError}
                 className="min-h-40"

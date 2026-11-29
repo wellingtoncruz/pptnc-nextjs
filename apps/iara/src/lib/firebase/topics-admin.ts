@@ -76,7 +76,7 @@ export interface SiteTopicWithEpisodes extends SiteTopic {
 /** Estado da introdução que impede a operação pedida. */
 export class SiteTopicIntroStateError extends Error {
   constructor(
-    public readonly code: 'NOT_FOUND' | 'TOPIC_NOT_FOUND',
+    public readonly code: 'NOT_FOUND' | 'TOPIC_NOT_FOUND' | 'NOT_DRAFT',
     message: string
   ) {
     super(message)
@@ -258,6 +258,36 @@ export async function saveGeneratedTopicIntro(
 
   log('INFO', 'Topic site intro generated and saved', { podcastId, topicId, previousStatus })
   return { previousStatus }
+}
+
+/**
+ * Guarda automática do Rascunho: grava só `siteIntro.text`, sem mudar estado
+ * nem datas.
+ *
+ * @throws SiteTopicIntroStateError `TOPIC_NOT_FOUND` se o tema não existe;
+ *   `NOT_FOUND` sem introdução; `NOT_DRAFT` se a introdução está Revisada (a
+ *   alteração do Revisado só entra pelo "Salvar revisão").
+ */
+export async function patchTopicIntroText(podcastId: string, topicId: string, text: string): Promise<void> {
+  const validated = SiteTopicIntroTextSchema.parse(text)
+  const ref = topicsCollection(podcastId).doc(topicId)
+
+  await ref.firestore.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref)
+    if (!snapshot.exists) {
+      throw new SiteTopicIntroStateError('TOPIC_NOT_FOUND', 'Tema não encontrado')
+    }
+    const status = readIntroStatus(snapshot.data()?.siteIntro)
+    if (!status) {
+      throw new SiteTopicIntroStateError('NOT_FOUND', 'Tema sem introdução')
+    }
+    if (status !== 'draft') {
+      throw new SiteTopicIntroStateError('NOT_DRAFT', 'A introdução já está Revisada: use "Salvar revisão"')
+    }
+    tx.update(ref, { 'siteIntro.text': validated })
+  })
+
+  log('INFO', 'Topic site intro text patched', { podcastId, topicId })
 }
 
 /**

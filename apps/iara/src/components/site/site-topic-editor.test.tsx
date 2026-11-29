@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { render, screen, waitFor } from '@/test-utils'
+import { act, render, screen, waitFor } from '@/test-utils'
 import userEvent from '@testing-library/user-event'
 
 import type { SiteTopicIntroView, SiteTopicView } from '@/hooks/use-site-topics'
@@ -13,7 +13,7 @@ vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
 
 import { SITE_TOPIC_INTRO_MAX_LENGTH } from '@/lib/schemas/site-package'
 
-import { SiteTopicEditor, validateTopicIntroText } from './site-topic-editor'
+import { SITE_TOPIC_AUTOSAVE_DELAY_MS, SiteTopicEditor, validateTopicIntroText } from './site-topic-editor'
 
 const draft: SiteTopicIntroView = {
   status: 'draft',
@@ -170,30 +170,55 @@ describe('SiteTopicEditor', () => {
     )
   })
 
-  it('"Salvar revisão" envia o texto editado, passa a introdução gravada e mostra "Site atualizado"', async () => {
+  it('"Salvar revisão" no Rascunho: guarda a edição pendente, depois envia a revisão e mostra "Site atualizado"', async () => {
     const user = userEvent.setup()
     const saved = { ...draft, status: 'reviewed' as const, text: 'Texto revisado', reviewedAt: '2026-11-21T19:45:00.000Z' }
-    fetchMock.mockResolvedValue(jsonResponse({ data: { intro: saved, notify: { ok: true } } }))
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === 'PATCH'
+        ? jsonResponse({ data: { updatedAt: 'x' } })
+        : jsonResponse({ data: { intro: saved, notify: { ok: true } } })
+    )
     const { props, rerender } = renderEditor({ topic: topic(draft) })
 
     const textarea = screen.getByLabelText(/Introdução do tema/)
     await user.clear(textarea)
     await user.type(textarea, 'Texto revisado')
-    expect(screen.getByTestId('site-topic-unsaved')).toBeInTheDocument()
-
     await user.click(screen.getByRole('button', { name: 'Salvar revisão' }))
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/site/topics/Intelig%C3%AAncia%20Artificial/review',
-      expect.objectContaining({ method: 'POST', body: JSON.stringify({ text: 'Texto revisado' }) })
-    )
     await waitFor(() => expect(props.onIntroSaved).toHaveBeenCalledWith(saved))
+    const calls = fetchMock.mock.calls.map(([url, init]) => [url, init?.method, init?.body])
+    expect(calls).toEqual([
+      ['/api/site/topics/Intelig%C3%AAncia%20Artificial', 'PATCH', JSON.stringify({ text: 'Texto revisado' })],
+      ['/api/site/topics/Intelig%C3%AAncia%20Artificial/review', 'POST', JSON.stringify({ text: 'Texto revisado' })],
+    ])
 
     rerender(<SiteTopicEditor {...props} topic={topic(saved)} />)
     expect(screen.getByTestId('site-package-badge')).toHaveTextContent('revisado')
     expect(screen.getByTestId('site-topic-dates')).toHaveTextContent('Revisado em 21/11/2026')
     expect(screen.getByTestId('site-topic-dates')).toHaveTextContent('Site atualizado')
     expect(screen.queryByTestId('site-topic-unsaved')).not.toBeInTheDocument()
+  })
+
+  it('"Salvar revisão" com a guarda falhando: não muda o estado', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockResolvedValue(jsonResponse({ error: { message: 'rede' } }, 500))
+    renderEditor({ topic: topic(draft) })
+
+    await user.type(screen.getByLabelText(/Introdução do tema/), ' Mais.')
+    await user.click(screen.getByRole('button', { name: 'Salvar revisão' }))
+
+    expect(await screen.findByTestId('site-topic-review-error')).toHaveTextContent('o texto continua Rascunho')
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method === 'PATCH')).toBe(true)
+  })
+
+  it('Revisado: nada é guardado sozinho; a edição só entra pelo "Salvar revisão"', async () => {
+    const user = userEvent.setup()
+    renderEditor({ topic: topic({ ...draft, status: 'reviewed' }) })
+
+    await user.type(screen.getByLabelText(/Introdução do tema/), '!')
+    expect(screen.getByTestId('site-topic-unsaved')).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, SITE_TOPIC_AUTOSAVE_DELAY_MS + 200))
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('aviso que falha no "Salvar revisão": erro à vista e "Tentar de novo" refaz só o aviso', async () => {
@@ -237,13 +262,72 @@ describe('SiteTopicEditor', () => {
     expect(await screen.findByTestId('site-topic-review-error')).toHaveTextContent('Erro ao salvar a revisão')
   })
 
-  it('avisa a edição não salva', async () => {
-    const user = userEvent.setup()
-    const onDirtyChange = vi.fn()
-    renderEditor({ topic: topic(draft), onDirtyChange })
+  describe('guarda automática do Rascunho (decisão de 29/11)', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
 
-    await user.type(screen.getByLabelText(/Introdução do tema/), '!')
-    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    it('grava o texto válido depois do debounce, atualiza a lista e bloqueia "Regerar" enquanto pendente', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      fetchMock.mockResolvedValue(jsonResponse({ data: { updatedAt: 'x' } }))
+      const { props } = renderEditor({ topic: topic(draft) })
+
+      await user.type(screen.getByLabelText(/Introdução do tema/), ' Mais.')
+      expect(screen.getByRole('button', { name: 'Regerar' })).toBeDisabled()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SITE_TOPIC_AUTOSAVE_DELAY_MS)
+      })
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/site/topics/Intelig%C3%AAncia%20Artificial',
+        expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ text: 'Introdução gerada. Mais.' }) })
+      )
+      await waitFor(() =>
+        expect(props.onIntroSaved).toHaveBeenCalledWith({ ...draft, text: 'Introdução gerada. Mais.' })
+      )
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Regerar' })).toBeEnabled())
+    })
+
+    it('texto inválido não é guardado', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      renderEditor({ topic: topic(draft) })
+
+      await user.clear(screen.getByLabelText(/Introdução do tema/))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SITE_TOPIC_AUTOSAVE_DELAY_MS + 100)
+      })
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('avisa a edição não gravada: com flush no Rascunho válido, sem flush quando inválido', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      fetchMock.mockResolvedValue(jsonResponse({ data: { updatedAt: 'x' } }))
+      const onDirtyChange = vi.fn()
+      renderEditor({ topic: topic(draft), onDirtyChange })
+
+      const textarea = screen.getByLabelText(/Introdução do tema/)
+      await user.type(textarea, '!')
+      const [dirty, flush] = onDirtyChange.mock.calls.at(-1)!
+      expect(dirty).toBe(true)
+      expect(typeof flush).toBe('function')
+
+      await act(async () => {
+        await flush()
+      })
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/site/topics/Intelig%C3%AAncia%20Artificial',
+        expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ text: 'Introdução gerada.!' }) })
+      )
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false, undefined))
+
+      await user.clear(textarea)
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true, undefined)
+    })
   })
 })
 

@@ -66,6 +66,7 @@ import {
   listSiteTopics,
   listTopicNames,
   markTopicIntroReviewed,
+  patchTopicIntroText,
   saveGeneratedTopicIntro,
   SiteTopicIntroStateError,
 } from './topics-admin'
@@ -253,5 +254,30 @@ describe('markTopicIntroReviewed', () => {
   it('lança TOPIC_NOT_FOUND quando o tema não existe', async () => {
     mockTopicDocGet.mockResolvedValue({ exists: false, data: () => undefined })
     await expect(markTopicIntroReviewed('p1', 'X', 'Texto')).rejects.toMatchObject({ code: 'TOPIC_NOT_FOUND' })
+  })
+})
+
+describe('patchTopicIntroText', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('Rascunho: grava só siteIntro.text, aparado', async () => {
+    mockTopicDocGet.mockResolvedValue({ exists: true, data: () => ({ siteIntro: { status: 'draft' } }) })
+    await patchTopicIntroText('p1', 'IA', '  Editado ')
+    expect(mockTxUpdate).toHaveBeenCalledWith({ 'siteIntro.text': 'Editado' })
+  })
+
+  it.each([
+    ['Revisado', { exists: true, data: () => ({ siteIntro: { status: 'reviewed' } }) }, 'NOT_DRAFT'],
+    ['sem introdução', { exists: true, data: () => ({ name: 'IA' }) }, 'NOT_FOUND'],
+    ['tema inexistente', { exists: false, data: () => undefined }, 'TOPIC_NOT_FOUND'],
+  ])('%s: recusa sem gravar', async (_label, snapshot, code) => {
+    mockTopicDocGet.mockResolvedValue(snapshot)
+    await expect(patchTopicIntroText('p1', 'IA', 'Texto')).rejects.toMatchObject({ code })
+    expect(mockTxUpdate).not.toHaveBeenCalled()
+  })
+
+  it('recusa texto vazio sem gravar', async () => {
+    await expect(patchTopicIntroText('p1', 'IA', ' ')).rejects.toThrow()
+    expect(mockTxUpdate).not.toHaveBeenCalled()
   })
 })

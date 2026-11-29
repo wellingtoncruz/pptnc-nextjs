@@ -106,7 +106,7 @@ export function SiteLayout() {
 
   // Alteração não gravada no editor. Rascunho válido: grava (flush) e troca
   // sem perguntar. Rascunho inválido ou Revisado: pede confirmação.
-  // Na seção Temas não há guarda automática: a saída sempre pede confirmação.
+  // Mesma regra na seção Temas (introdução do tema).
   const isDirtyRef = useRef(false)
   const flushRef = useRef<(() => Promise<void>) | undefined>(undefined)
   const handleDirtyChange = useCallback((dirty: boolean, flush?: () => Promise<void>) => {

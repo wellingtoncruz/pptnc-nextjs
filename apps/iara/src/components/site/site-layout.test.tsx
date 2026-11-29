@@ -69,7 +69,7 @@ vi.mock('./site-topics-panel', () => ({
     showReviewed: boolean
     onShowReviewedChange: (show: boolean) => void
     sectionTabs?: React.ReactNode
-    onDirtyChange?: (dirty: boolean) => void
+    onDirtyChange?: (dirty: boolean, flush?: () => Promise<void>) => void
   }) => (
     <div data-testid="site-topics-panel">
       {sectionTabs}
@@ -78,6 +78,7 @@ vi.mock('./site-topics-panel', () => ({
       <button onClick={() => onTopicSelect('Inteligência Artificial')}>escolher tema</button>
       <button onClick={() => onShowReviewedChange(true)}>mostrar revisados</button>
       <button onClick={() => onDirtyChange?.(true)}>editou tema</button>
+      <button onClick={() => onDirtyChange?.(true, mockFlush)}>editou tema rascunho valido</button>
     </div>
   ),
 }))
@@ -290,6 +291,22 @@ describe('SiteLayout', () => {
       await user.click(screen.getByRole('tab', { name: 'Episódios' }))
 
       expect(mockPush).toHaveBeenCalledWith('/videos?view=site&topic=IA')
+    })
+
+    it('Rascunho válido do tema no debounce: grava (flush) e troca sem perguntar', async () => {
+      const user = userEvent.setup()
+      const confirm = vi.spyOn(window, 'confirm')
+      mockFlush.mockResolvedValue(undefined)
+      mockSearchParams = new URLSearchParams('view=site&section=temas&topic=IA')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('button', { name: 'editou tema rascunho valido' }))
+      await user.click(screen.getByRole('tab', { name: 'Episódios' }))
+
+      expect(mockFlush).toHaveBeenCalledTimes(1)
+      expect(confirm).not.toHaveBeenCalled()
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&topic=IA')
+      confirm.mockRestore()
     })
 
     it('introdução editada e não salva: trocar de tema ou de seção pede confirmação', async () => {

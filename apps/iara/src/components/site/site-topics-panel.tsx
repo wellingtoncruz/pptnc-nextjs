@@ -19,8 +19,8 @@ interface SiteTopicsPanelProps {
   onShowReviewedChange: (show: boolean) => void
   /** Alternância "Episódios | Temas", abaixo do cabeçalho da lista. */
   sectionTabs?: ReactNode
-  /** Avisa se o editor tem edição ainda não salva. */
-  onDirtyChange?: (dirty: boolean) => void
+  /** Avisa se o editor tem edição ainda não gravada (com `flush` no Rascunho válido). */
+  onDirtyChange?: (dirty: boolean, flush?: () => Promise<void>) => void
 }
 
 function episodesLabel(count: number): string {
