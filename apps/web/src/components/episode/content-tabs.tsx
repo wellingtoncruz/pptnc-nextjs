@@ -7,11 +7,26 @@ import {
   parseSrt,
   groupSegmentsIntoParagraphsWithTimestamps,
 } from "@/lib/transcript";
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { TimestampLink } from "./timestamp-link";
 import { ChapterShareButton } from "./chapter-share-button";
 
 import type { Chapter } from "@/types";
+
+/**
+ * Atributo que liga a recolha das abas (regra em `app/globals.css`).
+ * Só o script em linha (na leitura do HTML) ou o React no navegador o colocam:
+ * no HTML pré-gerado os três painéis ficam visíveis, um abaixo do outro.
+ */
+export const TABS_READY_ATTRIBUTE = "data-tabs-ready";
+
+// Roda durante a leitura do HTML, antes dos painéis e antes da primeira pintura.
+const COLLAPSE_TABS_SCRIPT = `(function(){var s=document.currentScript;var c=s&&s.closest("[data-content-tabs]");if(c)c.setAttribute("${TABS_READY_ATTRIBUTE}","")})();`;
+
+const subscribeToNothing = () => () => {};
+const getClientSnapshot = () => true;
+// No servidor e na hidratação: falso, para o HTML sair sem o atributo.
+const getServerSnapshot = () => false;
 
 export interface ContentTabsProps {
   /** Episode description */
@@ -50,6 +65,10 @@ export function ContentTabs({
   highlightedTimestamp,
   className,
 }: ContentTabsProps) {
+  // Falso no servidor e na hidratação; verdadeiro depois dela e em toda montagem no navegador
+  // (a remontagem pelo `?tab=` não passa pelo script em linha).
+  const isClient = useSyncExternalStore(subscribeToNothing, getClientSnapshot, getServerSnapshot);
+
   const transcriptParagraphs = useMemo(() => {
     if (!transcriptSrt) return [];
     const segments = parseSrt(transcriptSrt);
@@ -82,6 +101,10 @@ export function ContentTabs({
     <section
       className={cn("space-y-4", className)}
       aria-label="Conteúdo do episódio"
+      data-content-tabs=""
+      {...(isClient ? { [TABS_READY_ATTRIBUTE]: "" } : {})}
+      // o script em linha marca o contêiner antes da hidratação
+      suppressHydrationWarning
     >
       <h2 className="text-lg font-semibold text-primary">
         Explore o episódio
@@ -117,13 +140,22 @@ export function ContentTabs({
           )}
         </TabsList>
 
-        {/* Description Tab - forceMount keeps content in DOM for SEO */}
+        {/* Recolhe as abas durante a leitura do HTML; sem script, os três textos ficam visíveis.
+            Só existe no HTML do servidor: no navegador o React já marca o contêiner. */}
+        {!isClient && (
+          <script dangerouslySetInnerHTML={{ __html: COLLAPSE_TABS_SCRIPT }} />
+        )}
+
+        {/* Description Tab - forceMount mantém o texto no HTML; a recolha é do CSS com o contêiner marcado */}
         {hasDescription && (
           <TabsContent
             value="descricao"
-            className="mt-4 data-[state=inactive]:hidden"
+            className="mt-4"
             forceMount
           >
+            <h2 data-tab-heading="" className="mb-2 text-lg font-semibold text-primary">
+              Descrição
+            </h2>
             <div className="rounded-md border p-4 md:max-h-[500px] md:overflow-y-auto">
               <p className="whitespace-pre-line text-lg leading-relaxed text-muted-foreground">
                 {description}
@@ -132,13 +164,16 @@ export function ContentTabs({
           </TabsContent>
         )}
 
-        {/* Chapters Tab - forceMount keeps content in DOM for SEO indexing */}
+        {/* Chapters Tab - forceMount mantém o texto no HTML */}
         {hasChapters && (
           <TabsContent
             value="capitulos"
-            className="mt-4 data-[state=inactive]:hidden"
+            className="mt-4"
             forceMount
           >
+            <h2 data-tab-heading="" className="mb-2 text-lg font-semibold text-primary">
+              Capítulos
+            </h2>
             <div className="rounded-md border p-4 md:max-h-[500px] md:overflow-y-auto">
               <ul className="space-y-3">
                 {chapters.map((chapter, idx) => {
@@ -177,13 +212,16 @@ export function ContentTabs({
           </TabsContent>
         )}
 
-        {/* Transcript Tab - forceMount keeps content in DOM for SEO indexing */}
+        {/* Transcript Tab - forceMount mantém o texto no HTML */}
         {hasTranscript && (
           <TabsContent
             value="transcricao"
-            className="mt-4 data-[state=inactive]:hidden"
+            className="mt-4"
             forceMount
           >
+            <h2 data-tab-heading="" className="mb-2 text-lg font-semibold text-primary">
+              Transcrição
+            </h2>
             {/* Desktop: scroll with max-height, Mobile: natural flow */}
             <div className="rounded-md border p-4 md:max-h-[500px] md:overflow-y-auto">
               <div className="space-y-4 text-lg leading-relaxed text-muted-foreground">

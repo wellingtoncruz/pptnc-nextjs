@@ -133,3 +133,15 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* 33.26 — Abas do episódio (content-tabs.tsx).
+   O HTML pré-gerado traz os três painéis visíveis, cada um com o seu título.
+   Só depois que o contêiner recebe data-tabs-ready (do script em linha, na
+   leitura do HTML, ou do React, no navegador) o painel inativo e os títulos
+   dos painéis são recolhidos. Sem script, nada se esconde. */
+/* content-tabs:start */
+[data-content-tabs][data-tabs-ready] [data-slot="tabs-content"][data-state="inactive"],
+[data-content-tabs][data-tabs-ready] [data-tab-heading] {
+  display: none;
+}
+/* content-tabs:end */
