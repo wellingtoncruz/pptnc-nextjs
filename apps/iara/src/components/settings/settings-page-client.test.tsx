@@ -430,6 +430,38 @@ describe('SettingsPageClient', () => {
     expect(body.prompts.site.site_package).toHaveProperty('expectedOutput')
   })
 
+  it('saves the topic intro prompt at prompts.site.site_topic_intro (Story 33.10)', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+
+    render(<SettingsPageClient podcast={mockPodcast} />)
+
+    await user.click(screen.getByText('Prompts por Recurso'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Introdução do tema')).toBeInTheDocument()
+    })
+
+    const topicTextarea = document.getElementById('site-site_topic_intro-description') as HTMLTextAreaElement
+    await user.clear(topicTextarea)
+    await user.type(topicTextarea, 'Tema prompt')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/api/podcast',
+        expect.objectContaining({ method: 'PATCH' })
+      )
+    })
+
+    const fetchCall = vi.mocked(global.fetch).mock.calls[0]
+    const body = JSON.parse(fetchCall[1]?.body as string)
+    expect(body.prompts.site.site_topic_intro.description).toBe('Tema prompt')
+    expect(body.prompts.site.site_topic_intro).toHaveProperty('expectedOutput')
+  })
+
   it('shows "Prompts por Recurso" section when features is undefined (news defaults to true)', () => {
     render(<SettingsPageClient podcast={mockPodcast} />)
 

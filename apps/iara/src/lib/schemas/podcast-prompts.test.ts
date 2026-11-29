@@ -119,6 +119,20 @@ describe('PromptsSchema — news group (Epic 18)', () => {
     }
   })
 
+  it('parses with site group containing site_topic_intro (Story 33.10)', () => {
+    const result = PromptsSchema.safeParse({
+      ...basePrompts,
+      site: {
+        site_topic_intro: { description: 'Tema desc', expectedOutput: 'Tema out' },
+      },
+    })
+    expect(result.success).toBe(true)
+    if (result.success) {
+      expect(result.data.site?.site_topic_intro?.description).toBe('Tema desc')
+      expect(result.data.site?.site_topic_intro?.expectedOutput).toBe('Tema out')
+    }
+  })
+
   it('parses with empty site group', () => {
     const result = PromptsSchema.safeParse({ ...basePrompts, site: {} })
     expect(result.success).toBe(true)

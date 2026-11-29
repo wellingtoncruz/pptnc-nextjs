@@ -232,9 +232,11 @@ export const NewsPromptsSchema = z.object({
  * Site prompts - prompts do site público (Epic 33).
  *
  * Includes: site_package (texto do episódio: resumo, pontos principais e convidados)
+ * e site_topic_intro (introdução da página de tema, story 33.10)
  */
 export const SitePromptsSchema = z.object({
   site_package: PromptFieldSchema.optional(),
+  site_topic_intro: PromptFieldSchema.optional(),
 })
 
 /**
@@ -381,6 +383,7 @@ export const DEFAULT_NEWS_PROMPTS = {
  */
 export const DEFAULT_SITE_PROMPTS = {
   site_package: { ...DEFAULT_PROMPT_FIELD },
+  site_topic_intro: { ...DEFAULT_PROMPT_FIELD },
 }
 
 /**

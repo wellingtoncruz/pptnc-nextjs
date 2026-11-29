@@ -55,7 +55,34 @@ vi.mock('./site-work-panel', () => ({
   ),
 }))
 
-import { SiteLayout, UNSAVED_CHANGES_CONFIRM } from './site-layout'
+vi.mock('./site-topics-panel', () => ({
+  SiteTopicsPanel: ({
+    selectedTopicId,
+    onTopicSelect,
+    showReviewed,
+    onShowReviewedChange,
+    sectionTabs,
+    onDirtyChange,
+  }: {
+    selectedTopicId: string | null
+    onTopicSelect: (id: string) => void
+    showReviewed: boolean
+    onShowReviewedChange: (show: boolean) => void
+    sectionTabs?: React.ReactNode
+    onDirtyChange?: (dirty: boolean) => void
+  }) => (
+    <div data-testid="site-topics-panel">
+      {sectionTabs}
+      <span>tema selecionado: {selectedTopicId ?? 'nenhum'}</span>
+      <span>revisados: {showReviewed ? 'sim' : 'não'}</span>
+      <button onClick={() => onTopicSelect('Inteligência Artificial')}>escolher tema</button>
+      <button onClick={() => onShowReviewedChange(true)}>mostrar revisados</button>
+      <button onClick={() => onDirtyChange?.(true)}>editou tema</button>
+    </div>
+  ),
+}))
+
+import { SiteLayout, UNSAVED_CHANGES_CONFIRM, UNSAVED_TOPIC_CONFIRM } from './site-layout'
 
 const episode = (id: string, overrides: Partial<VideoSummary> = {}): VideoSummary => ({
   id,
@@ -202,6 +229,87 @@ describe('SiteLayout', () => {
       mockVideos = [episode('ep-1')]
       rerender(<SiteLayout />)
       expect(screen.getByTestId('site-work-panel')).toHaveTextContent('SiteWorkPanel ep-2')
+    })
+  })
+
+  describe('story 33.10: alternância Episódios | Temas', () => {
+    it('abre em Episódios, com a alternância abaixo do cabeçalho', () => {
+      render(<SiteLayout />)
+
+      expect(screen.getByRole('tab', { name: 'Episódios' })).toHaveAttribute('data-state', 'active')
+      expect(screen.getByRole('tab', { name: 'Temas' })).toHaveAttribute('data-state', 'inactive')
+      expect(screen.queryByTestId('site-topics-panel')).not.toBeInTheDocument()
+    })
+
+    it('clicar em Temas grava a seção na URL, mantendo a chave e o episódio', async () => {
+      const user = userEvent.setup()
+      mockSearchParams = new URLSearchParams('view=site&selected=ep-2&showReviewed=1')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('tab', { name: 'Temas' }))
+
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&section=temas&selected=ep-2&showReviewed=1')
+    })
+
+    it('com section=temas na URL, mostra a seção Temas com o tema e a chave da URL', () => {
+      mockSearchParams = new URLSearchParams('view=site&section=temas&topic=Gest%C3%A3o&showReviewed=1')
+      render(<SiteLayout />)
+
+      expect(screen.getByTestId('site-topics-panel')).toBeInTheDocument()
+      expect(screen.getByText('tema selecionado: Gestão')).toBeInTheDocument()
+      expect(screen.getByText('revisados: sim')).toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'Temas' })).toHaveAttribute('data-state', 'active')
+      expect(screen.queryByTestId('site-work-panel')).not.toBeInTheDocument()
+    })
+
+    it('escolher um tema grava na URL', async () => {
+      const user = userEvent.setup()
+      mockSearchParams = new URLSearchParams('view=site&section=temas')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('button', { name: 'escolher tema' }))
+
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&section=temas&topic=Intelig%C3%AAncia+Artificial')
+    })
+
+    it('a chave "Mostrar revisados" vale na seção Temas', async () => {
+      const user = userEvent.setup()
+      mockSearchParams = new URLSearchParams('view=site&section=temas&topic=IA')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('button', { name: 'mostrar revisados' }))
+
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&section=temas&topic=IA&showReviewed=1')
+    })
+
+    it('voltar para Episódios tira a seção da URL, mantendo o tema', async () => {
+      const user = userEvent.setup()
+      mockSearchParams = new URLSearchParams('view=site&section=temas&topic=IA')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('tab', { name: 'Episódios' }))
+
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&topic=IA')
+    })
+
+    it('introdução editada e não salva: trocar de tema ou de seção pede confirmação', async () => {
+      const user = userEvent.setup()
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      mockSearchParams = new URLSearchParams('view=site&section=temas&topic=IA')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('button', { name: 'editou tema' }))
+      await user.click(screen.getByRole('button', { name: 'escolher tema' }))
+      expect(confirm).toHaveBeenCalledWith(UNSAVED_TOPIC_CONFIRM)
+
+      await user.click(screen.getByRole('tab', { name: 'Episódios' }))
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(mockPush).not.toHaveBeenCalled()
+
+      confirm.mockReturnValue(true)
+      await user.click(screen.getByRole('button', { name: 'escolher tema' }))
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&section=temas&topic=Intelig%C3%AAncia+Artificial')
+      confirm.mockRestore()
     })
   })
 })

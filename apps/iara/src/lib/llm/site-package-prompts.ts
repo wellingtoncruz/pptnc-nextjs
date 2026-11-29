@@ -99,3 +99,82 @@ export function buildSitePackageUserPrompt(video: Video): string {
 **Convidados:** ${guestsText}
 **Duração:** ${formatDurationHMS(video.duration ?? 0)}`
 }
+
+// ---------------------------------------------------------------------------
+// Introdução do tema (Epic 33, story 33.10)
+//
+// Mesmo padrão: persona `writer`, `description` e `expectedOutput` de
+// `prompts.site.site_topic_intro`, formato JSON fixo no código (`text`). Sem
+// transcrição: o insumo são o nome do tema e os títulos dos seus episódios.
+// ---------------------------------------------------------------------------
+
+/** Temperatura explícita (montagem dos prompts do site, `epic-33-prompts-do-site.md`). */
+export const SITE_TOPIC_INTRO_TEMPERATURE = 0.3
+
+/** Formato JSON fixo incluído no system prompt. */
+export const SITE_TOPIC_INTRO_JSON_SCHEMA = `Retorne sua resposta exclusivamente como JSON no seguinte formato:
+
+{
+  "text": "Introdução do tema"
+}`
+
+/** Dados do tema usados no prompt. */
+export interface SiteTopicPromptData {
+  name: string
+  episodeTitles: string[]
+}
+
+/** Interpola `{{topic.name}}` e `{{topic.episodeCount}}`. */
+function resolveTopicPlaceholders(template: string, topic: SiteTopicPromptData): string {
+  const values: Record<string, string> = {
+    name: topic.name,
+    episodeCount: String(topic.episodeTitles.length),
+  }
+  return template.replace(/\{\{topic\.(\w+)\}\}/g, (_match, field: string) => values[field] ?? '')
+}
+
+/**
+ * Interpola os placeholders do prompt configurado. Retorna null quando
+ * `description` ou `expectedOutput` ficam vazios (prompt não configurado).
+ */
+export function resolveSiteTopicIntroPrompt(
+  promptConfig: PromptField | undefined,
+  topic: SiteTopicPromptData
+): PromptField | null {
+  if (!promptConfig) return null
+  const description = resolveTopicPlaceholders(promptConfig.description ?? '', topic).trim()
+  const expectedOutput = resolveTopicPlaceholders(promptConfig.expectedOutput ?? '', topic).trim()
+  if (!description || !expectedOutput) return null
+  return { description, expectedOutput }
+}
+
+/** System prompt: persona writer + tarefa + retorno esperado + formato JSON. */
+export function buildSiteTopicIntroSystemPrompt(
+  persona: Persona | undefined,
+  promptConfig: PromptField
+): string {
+  const role = persona?.role || ''
+  const objective = persona?.objective || ''
+  const resume = persona?.resume || ''
+
+  return `Seu papel: ${role}
+Seu objetivo: ${objective}
+Seu contexto: ${resume}
+
+## TAREFA
+${promptConfig.description}
+
+## RETORNO ESPERADO
+${promptConfig.expectedOutput}
+
+${SITE_TOPIC_INTRO_JSON_SCHEMA}`
+}
+
+/** User prompt: nome do tema, quantidade e títulos dos episódios. */
+export function buildSiteTopicIntroUserPrompt(topic: SiteTopicPromptData): string {
+  const titles = topic.episodeTitles.map((title) => `- ${title}`).join('\n')
+  return `**Tema:** ${topic.name}
+**Quantidade de episódios:** ${topic.episodeTitles.length}
+**Títulos dos episódios:**
+${titles}`
+}

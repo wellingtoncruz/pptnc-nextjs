@@ -4,7 +4,7 @@
 import { NextResponse } from 'next/server'
 import type { z } from 'zod'
 
-import type { SitePackage } from '@/types/site-package'
+import type { SitePackage, SiteTopicIntro } from '@/types/site-package'
 
 /** Pacote com as datas em ISO 8601, como a tela recebe. */
 export function serializeSitePackage(pkg: SitePackage) {
@@ -32,4 +32,28 @@ export function sitePackageValidationResponse(error: z.ZodError): NextResponse {
     { error: { code: 'VALIDATION_ERROR', message: `Texto do site inválido: ${message}`, issues } },
     { status: 400 }
   )
+}
+
+/** Introdução do tema com as datas em ISO 8601 (story 33.10). */
+export function serializeSiteTopicIntro(intro: SiteTopicIntro) {
+  const { generatedAt, reviewedAt, ...rest } = intro
+  return {
+    ...rest,
+    generatedAt: generatedAt.toDate().toISOString(),
+    ...(reviewedAt ? { reviewedAt: reviewedAt.toDate().toISOString() } : {}),
+  }
+}
+
+/**
+ * Identificador do tema vindo do segmento da URL. É o id do documento (em
+ * geral, o próprio nome, com espaço e acento): decodifica se ainda vier
+ * codificado.
+ */
+export function decodeTopicId(raw: string): string {
+  if (!raw.includes('%')) return raw
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
 }

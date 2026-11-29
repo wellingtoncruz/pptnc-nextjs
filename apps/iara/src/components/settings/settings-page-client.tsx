@@ -544,6 +544,12 @@ export function SettingsPageClient({ podcast, socialNetworks }: SettingsPageClie
                 initialValue={podcast.prompts.site?.site_package ?? DEFAULT_PROMPT_FIELD}
                 onSave={(value) => handleSaveSitePrompt('site_package', value)}
               />
+              <PromptFieldEditor
+                fieldKey="site-site_topic_intro"
+                label="Introdução do tema"
+                initialValue={podcast.prompts.site?.site_topic_intro ?? DEFAULT_PROMPT_FIELD}
+                onSave={(value) => handleSaveSitePrompt('site_topic_intro', value)}
+              />
             </div>
           </div>
         </AccordionContent>

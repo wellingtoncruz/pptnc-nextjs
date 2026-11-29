@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useEffect, useState } from 'react'
+import { useCallback, useRef, useEffect, useState, type ReactNode } from 'react'
 import { RefreshCw, Inbox, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -41,6 +41,8 @@ interface VideoListPanelProps {
   // Aba Site (Epic 33, story 33.4): chave "Mostrar revisados" (desligada por padrão)
   showReviewed?: boolean
   onShowReviewedChange?: (show: boolean) => void
+  // Aba Site (story 33.10): alternância "Episódios | Temas", abaixo do cabeçalho
+  sectionTabs?: ReactNode
   // Keyboard shortcut: Enter moves focus to detail panel
   onEnterDetail?: () => void
 }
@@ -94,6 +96,7 @@ export function VideoListPanel({
   onEnterDetail,
   showReviewed = false,
   onShowReviewedChange,
+  sectionTabs,
 }: VideoListPanelProps) {
   const isSocial = variant === 'social'
   const isAdwords = variant === 'adwords'
@@ -267,6 +270,8 @@ export function VideoListPanel({
           )}
         </div>
       </div>
+
+      {isSite && sectionTabs}
 
       {/* Tabs for filtering by type — hidden in adwords, newsletter and site variants */}
       {!isAdwords && !isNewsletter && !isSite && (

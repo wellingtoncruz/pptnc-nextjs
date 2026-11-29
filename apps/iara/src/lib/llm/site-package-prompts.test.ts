@@ -8,6 +8,11 @@ import {
   formatDurationHMS,
   resolveSitePackagePrompt,
   SITE_PACKAGE_JSON_SCHEMA,
+  buildSiteTopicIntroSystemPrompt,
+  buildSiteTopicIntroUserPrompt,
+  resolveSiteTopicIntroPrompt,
+  SITE_TOPIC_INTRO_JSON_SCHEMA,
+  SITE_TOPIC_INTRO_TEMPERATURE,
 } from './site-package-prompts'
 
 const video = {
@@ -89,5 +94,44 @@ describe('formatDurationHMS', () => {
     expect(formatDurationHMS(0)).toBe('00:00:00')
     expect(formatDurationHMS(59)).toBe('00:00:59')
     expect(formatDurationHMS(3723)).toBe('01:02:03')
+  })
+})
+
+describe('introdução do tema (story 33.10)', () => {
+  const topic = { name: 'Inteligência Artificial', episodeTitles: ['IA no dia a dia', 'Agentes em produção'] }
+
+  it('interpola {{topic.name}} e {{topic.episodeCount}}', () => {
+    expect(
+      resolveSiteTopicIntroPrompt({ description: 'Tema {{topic.name}} ({{topic.episodeCount}})', expectedOutput: 'Saída{{topic.x}}' }, topic)
+    ).toEqual({ description: 'Tema Inteligência Artificial (2)', expectedOutput: 'Saída' })
+  })
+
+  it('devolve null sem prompt ou com campo vazio', () => {
+    expect(resolveSiteTopicIntroPrompt(undefined, topic)).toBeNull()
+    expect(resolveSiteTopicIntroPrompt({ description: '  ', expectedOutput: 'x' }, topic)).toBeNull()
+    expect(resolveSiteTopicIntroPrompt({ description: 'x', expectedOutput: '' }, topic)).toBeNull()
+  })
+
+  it('system prompt com persona, tarefa, retorno esperado e o JSON fixo (text)', () => {
+    const system = buildSiteTopicIntroSystemPrompt(persona, { description: 'Tarefa X', expectedOutput: 'Saída Y' })
+    expect(system).toContain('Seu papel: Redator')
+    expect(system).toContain('## TAREFA\nTarefa X')
+    expect(system).toContain('## RETORNO ESPERADO\nSaída Y')
+    expect(system).toContain(SITE_TOPIC_INTRO_JSON_SCHEMA)
+    expect(SITE_TOPIC_INTRO_JSON_SCHEMA).toContain('"text"')
+  })
+
+  it('system prompt sem persona cai para textos vazios', () => {
+    expect(buildSiteTopicIntroSystemPrompt(undefined, { description: 'a', expectedOutput: 'b' })).toContain('Seu papel: \n')
+  })
+
+  it('user prompt com o nome, a quantidade e os títulos', () => {
+    expect(buildSiteTopicIntroUserPrompt(topic)).toBe(
+      '**Tema:** Inteligência Artificial\n**Quantidade de episódios:** 2\n**Títulos dos episódios:**\n- IA no dia a dia\n- Agentes em produção'
+    )
+  })
+
+  it('temperatura explícita 0,3', () => {
+    expect(SITE_TOPIC_INTRO_TEMPERATURE).toBe(0.3)
   })
 })

@@ -8,6 +8,10 @@ import {
   sitePackageEditSchema,
   sitePackagePatchSchema,
   SitePackageSchema,
+  parseSiteTopicIntroLLMResponse,
+  SITE_TOPIC_INTRO_MAX_LENGTH,
+  SiteTopicIntroEditSchema,
+  SiteTopicIntroSchema,
 } from './site-package'
 
 const timestamp = { toDate: () => new Date('2026-11-28T10:00:00Z') }
@@ -224,5 +228,43 @@ describe('sitePackagePatchSchema (story 33.5)', () => {
   it('confere a duração dos pontos', () => {
     const keyPoints = [60, 120, 180, 240, 4000].map((time) => ({ time, text: 'P' }))
     expect(sitePackagePatchSchema(3600).safeParse({ keyPoints }).success).toBe(false)
+  })
+})
+
+describe('SiteTopicIntroSchema (story 33.10)', () => {
+  it('aceita Rascunho e Revisado, com reviewedAt opcional', () => {
+    expect(SiteTopicIntroSchema.safeParse({ status: 'draft', text: 'Intro', generatedAt: timestamp }).success).toBe(true)
+    expect(
+      SiteTopicIntroSchema.safeParse({ status: 'reviewed', text: 'Intro', generatedAt: timestamp, reviewedAt: timestamp })
+        .success
+    ).toBe(true)
+  })
+
+  it('recusa estado inválido, texto vazio ou sem generatedAt', () => {
+    expect(SiteTopicIntroSchema.safeParse({ status: 'new', text: 'Intro', generatedAt: timestamp }).success).toBe(false)
+    expect(SiteTopicIntroSchema.safeParse({ status: 'draft', text: '  ', generatedAt: timestamp }).success).toBe(false)
+    expect(SiteTopicIntroSchema.safeParse({ status: 'draft', text: 'Intro' }).success).toBe(false)
+  })
+})
+
+describe('SiteTopicIntroEditSchema (story 33.10)', () => {
+  it('apara o texto e recusa vazio ou acima do limite', () => {
+    expect(SiteTopicIntroEditSchema.parse({ text: '  Intro  ' })).toEqual({ text: 'Intro' })
+    expect(SiteTopicIntroEditSchema.safeParse({ text: '' }).success).toBe(false)
+    expect(SiteTopicIntroEditSchema.safeParse({ text: 'a'.repeat(SITE_TOPIC_INTRO_MAX_LENGTH + 1) }).success).toBe(false)
+    expect(SiteTopicIntroEditSchema.safeParse({ text: 'a'.repeat(SITE_TOPIC_INTRO_MAX_LENGTH) }).success).toBe(true)
+  })
+})
+
+describe('parseSiteTopicIntroLLMResponse (story 33.10)', () => {
+  it('devolve o texto aparado', () => {
+    expect(parseSiteTopicIntroLLMResponse({ text: ' Parágrafo 1.\n\nParágrafo 2. ' })).toBe('Parágrafo 1.\n\nParágrafo 2.')
+  })
+
+  it('lança com texto vazio, acima do limite ou fora do formato', () => {
+    expect(() => parseSiteTopicIntroLLMResponse({ text: '   ' })).toThrow(ZodError)
+    expect(() => parseSiteTopicIntroLLMResponse({ text: 'a'.repeat(SITE_TOPIC_INTRO_MAX_LENGTH + 1) })).toThrow(ZodError)
+    expect(() => parseSiteTopicIntroLLMResponse({ intro: 'x' })).toThrow(ZodError)
+    expect(() => parseSiteTopicIntroLLMResponse(null)).toThrow(ZodError)
   })
 })

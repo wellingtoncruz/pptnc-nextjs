@@ -176,3 +176,51 @@ export function parseSitePackageLLMResponse(
 
   return schema.parse(raw)
 }
+
+// ---------------------------------------------------------------------------
+// Introdução do tema (Epic 33, story 33.10)
+//
+// Path: `podcasts/{podcastId}/topics/{topicId}` → campo `siteIntro`.
+// Mesmos estados do pacote do episódio: ausência = Novo; `draft`; `reviewed`.
+// Só a IAra escreve; o site (story 33.6) só publica o Revisado.
+// ---------------------------------------------------------------------------
+
+/**
+ * Limite de tamanho da introdução do tema, na saída do LLM e na edição.
+ * O prompt pede de 80 a 130 palavras; o limite só barra saída descontrolada.
+ */
+export const SITE_TOPIC_INTRO_MAX_LENGTH = 2_000
+
+/** Texto da introdução: não vazio e até o limite. */
+export const SiteTopicIntroTextSchema = z
+  .string()
+  .trim()
+  .min(1, 'Campo vazio')
+  .max(SITE_TOPIC_INTRO_MAX_LENGTH, `Texto acima de ${SITE_TOPIC_INTRO_MAX_LENGTH} caracteres`)
+
+/** Introdução como gravada no documento do tema. */
+export const SiteTopicIntroSchema = z.object({
+  status: SitePackageStatusSchema,
+  text: z.string().trim().min(1, 'Campo vazio'),
+  generatedAt: TimestampSchema,
+  reviewedAt: TimestampSchema.optional(),
+})
+
+/** Edição do produtor ("Salvar revisão"). */
+export const SiteTopicIntroEditSchema = z.object({
+  text: SiteTopicIntroTextSchema,
+})
+
+/** Resposta crua do LLM. */
+export const SiteTopicIntroLLMResponseSchema = z.object({
+  text: z.string(),
+})
+
+/**
+ * Valida a resposta do LLM e devolve o texto pronto para gravar.
+ *
+ * @throws ZodError com texto vazio, acima do limite ou fora do formato.
+ */
+export function parseSiteTopicIntroLLMResponse(raw: unknown): string {
+  return SiteTopicIntroLLMResponseSchema.pipe(SiteTopicIntroEditSchema).parse(raw).text
+}

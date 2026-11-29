@@ -1,0 +1,374 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertCircle, Loader2 } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+import type { SiteNotifyState } from '@/hooks/use-site-package'
+import type { SiteTopicIntroView, SiteTopicView } from '@/hooks/use-site-topics'
+import { runAsyncJob } from '@/lib/jobs/run-async-job'
+import { log } from '@/lib/logger'
+import { SITE_TOPIC_INTRO_MAX_LENGTH } from '@/lib/schemas/site-package'
+import type { NotifySiteResult } from '@/lib/site/notify-site'
+
+import { RegenerateDialog } from './regenerate-dialog'
+import { notifyErrorMessage } from './site-package-editor'
+import { SitePackageBadge } from './site-package-badge'
+
+interface SiteTopicEditorProps {
+  topic: SiteTopicView
+  /**
+   * Relê a lista de temas depois de uma geração (a introdução nova chega por
+   * `topic`). Lança em falha.
+   */
+  onRefresh: () => Promise<void>
+  /** Introdução gravada pelo "Salvar revisão" (atualiza a lista sem reler). */
+  onIntroSaved: (intro: SiteTopicIntroView) => void
+  /** Avisa se há edição ainda não salva (para confirmar a saída). */
+  onDirtyChange?: (dirty: boolean) => void
+}
+
+function topicPath(topicId: string): string {
+  return `/api/site/topics/${encodeURIComponent(topicId)}`
+}
+
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  const body = await response.json().catch(() => ({}))
+  return body?.error?.message || fallback
+}
+
+function toNotifyState(result: NotifySiteResult, source: 'review' | 'regenerate'): SiteNotifyState {
+  return result.ok ? { status: 'ok', source } : { status: 'error', source, message: result.message }
+}
+
+function formatDateTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+/** Mesmas regras que o servidor aplica ao "Salvar revisão". */
+export function validateTopicIntroText(text: string): string | undefined {
+  if (text.trim() === '') return 'Campo vazio'
+  if (text.trim().length > SITE_TOPIC_INTRO_MAX_LENGTH) return `Texto acima de ${SITE_TOPIC_INTRO_MAX_LENGTH} caracteres`
+  return undefined
+}
+
+function introVersion(intro: SiteTopicIntroView | null): string {
+  return intro ? `${intro.status}|${intro.generatedAt}|${intro.reviewedAt ?? ''}|${intro.text}` : ''
+}
+
+/**
+ * Área de trabalho de um tema na aba Site (Epic 33, story 33.10; wireframe,
+ * tela 5): a introdução do tema, com os mesmos estados do texto do episódio.
+ *
+ * - Novo: "Gerar".
+ * - Rascunho e Revisado: "Regerar" (com confirmação) e "Salvar revisão" no
+ *   cabeçalho; a introdução editável.
+ * - "Salvar revisão" grava como Revisado e só então o servidor avisa o site;
+ *   falha no aviso fica à vista, com "Tentar de novo".
+ * - Regerar um Revisado volta para Rascunho e avisa o site (o texto sai dele).
+ */
+export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange }: SiteTopicEditorProps) {
+  const intro = topic.siteIntro
+
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  // Depois que o job terminou, a introdução já está gravada: falha daqui em
+  // diante é de leitura, e "Tentar novamente" só relê.
+  const [failedAction, setFailedAction] = useState<'generate' | 'load' | null>(null)
+  const [isReviewing, setIsReviewing] = useState(false)
+  const [reviewError, setReviewError] = useState<string | null>(null)
+  const [notify, setNotify] = useState<SiteNotifyState>({ status: 'idle' })
+  const [isRegenerateOpen, setIsRegenerateOpen] = useState(false)
+
+  // Texto em edição; volta ao gravado quando a introdução muda (geração, revisão).
+  const [text, setText] = useState(intro?.text ?? '')
+  const [version, setVersion] = useState(introVersion(intro))
+  const currentVersion = introVersion(intro)
+  if (currentVersion !== version) {
+    setVersion(currentVersion)
+    setText(intro?.text ?? '')
+  }
+
+  const isDirty = !!intro && text !== intro.text
+  const validationError = intro ? validateTopicIntroText(text) : undefined
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+
+  // Fechar ou recarregar a aba com edição não salva pede confirmação.
+  useEffect(() => {
+    if (!isDirty) return
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [isDirty])
+
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  const reload = useCallback(async () => {
+    setError(null)
+    setFailedAction(null)
+    try {
+      await onRefresh()
+    } catch (err) {
+      setFailedAction('load')
+      setError(err instanceof Error ? err.message : 'Erro desconhecido')
+    }
+  }, [onRefresh])
+
+  const generate = useCallback(async () => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    setError(null)
+    setFailedAction(null)
+    setReviewError(null)
+    setNotify({ status: 'idle' })
+    setIsGenerating(true)
+
+    let jobDone = false
+    try {
+      const result = await runAsyncJob<{ text: string; siteNotify?: NotifySiteResult } | null>({
+        url: `${topicPath(topic.id)}/generate`,
+        signal: controller.signal,
+      })
+      jobDone = true
+      if (controller.signal.aborted) return
+      // Regerar um Revisado avisa o site: o resultado vem no job.
+      if (result?.siteNotify) {
+        setNotify(toNotifyState(result.siteNotify, 'regenerate'))
+      }
+      await onRefresh()
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return
+      if (controller.signal.aborted) return
+      log('ERROR', 'Failed to generate topic intro', { topicId: topic.id, error: err, jobDone })
+      setFailedAction(jobDone ? 'load' : 'generate')
+      setError(err instanceof Error ? err.message : 'Erro desconhecido')
+    } finally {
+      if (!controller.signal.aborted) setIsGenerating(false)
+    }
+  }, [topic.id, onRefresh])
+
+  const handleRetry = () => {
+    if (failedAction === 'load') {
+      reload()
+    } else if (intro) {
+      // A geração sobrescreve o texto gravado: passa pela confirmação.
+      setIsRegenerateOpen(true)
+    } else {
+      generate()
+    }
+  }
+
+  const handleSaveReview = async () => {
+    setReviewError(null)
+    if (validationError) {
+      setReviewError('Corrija o texto antes de salvar a revisão.')
+      return
+    }
+
+    setIsReviewing(true)
+    setNotify({ status: 'idle' })
+    try {
+      const response = await fetch(`${topicPath(topic.id)}/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      })
+      if (!response.ok) {
+        setReviewError(await readErrorMessage(response, 'Falha ao salvar a revisão'))
+        return
+      }
+      const { data } = (await response.json()) as {
+        data: { intro: SiteTopicIntroView | null; notify: NotifySiteResult }
+      }
+      setNotify(toNotifyState(data.notify, 'review'))
+      if (data.intro) {
+        onIntroSaved(data.intro)
+      } else {
+        // Gravou, mas a releitura no servidor falhou: relê a lista daqui.
+        await onRefresh().catch(() => undefined)
+      }
+    } catch (err) {
+      log('ERROR', 'Failed to save topic intro review', { topicId: topic.id, error: err })
+      setReviewError(err instanceof Error ? err.message : 'Erro desconhecido')
+    } finally {
+      setIsReviewing(false)
+    }
+  }
+
+  const retryNotify = async () => {
+    const source = notify.status === 'idle' ? 'review' : notify.source
+    setNotify({ status: 'sending', source })
+    try {
+      const response = await fetch(`${topicPath(topic.id)}/notify`, { method: 'POST' })
+      if (!response.ok) {
+        setNotify({ status: 'error', source, message: await readErrorMessage(response, 'Falha ao avisar o site') })
+        return
+      }
+      const { data } = (await response.json()) as { data: { notify: NotifySiteResult } }
+      setNotify(toNotifyState(data.notify, source))
+    } catch (err) {
+      setNotify({ status: 'error', source, message: err instanceof Error ? err.message : 'Erro desconhecido' })
+    }
+  }
+
+  const busy = isGenerating || isReviewing
+
+  return (
+    <div data-testid="site-topic-editor" className="flex h-full flex-col">
+      {/* Cabeçalho da área de trabalho */}
+      <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4 overflow-hidden">
+        <h3 className="min-w-0 truncate text-base font-semibold">{topic.name}</h3>
+        <div className="flex shrink-0 items-center gap-2">
+          <SitePackageBadge status={intro?.status} />
+          {intro && (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setIsRegenerateOpen(true)} disabled={busy}>
+                Regerar
+              </Button>
+              <Button size="sm" onClick={handleSaveReview} disabled={busy}>
+                {isReviewing && <Loader2 className="size-4 animate-spin" />}
+                Salvar revisão
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
+        {isGenerating ? (
+          <div data-testid="site-topic-generating" className="flex h-full flex-col items-center justify-center gap-3">
+            <Loader2 className="size-8 animate-spin text-primary" />
+            <p className="text-sm text-muted-foreground">Gerando a introdução do tema…</p>
+          </div>
+        ) : !intro ? (
+          <div data-testid="site-topic-empty" className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+            {error ? (
+              <>
+                <AlertCircle className="size-8 text-destructive" />
+                <p data-testid="site-topic-error" className="text-sm text-destructive">{error}</p>
+                <Button variant="outline" size="sm" onClick={handleRetry}>
+                  Tentar novamente
+                </Button>
+              </>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground">Este tema ainda não tem introdução para o site.</p>
+                <Button onClick={generate}>Gerar</Button>
+                <p className="text-xs text-muted-foreground">
+                  Gera a introdução do tema a partir dos títulos dos episódios.
+                </p>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p data-testid="site-topic-dates" className="text-xs text-muted-foreground">
+                {`Gerado em ${formatDateTime(intro.generatedAt)}`}
+                {intro.reviewedAt && ` · Revisado em ${formatDateTime(intro.reviewedAt)}`}
+                {notify.status === 'ok' && <span className="text-green-500"> · Site atualizado</span>}
+                {notify.status === 'sending' && ' · Avisando o site…'}
+              </p>
+              {isDirty && (
+                <p data-testid="site-topic-unsaved" className="text-xs text-amber-500">
+                  Alterações não salvas: o texto só é gravado no &quot;Salvar revisão&quot;
+                </p>
+              )}
+            </div>
+
+            {error && (
+              <div
+                data-testid="site-topic-error"
+                className="flex items-center justify-between gap-3 rounded-md border border-destructive px-3 py-2"
+              >
+                <p className="flex min-w-0 items-center gap-2 text-sm text-destructive">
+                  <AlertCircle className="size-4 shrink-0" />
+                  <span>{error}</span>
+                </p>
+                <Button variant="outline" size="sm" onClick={handleRetry}>
+                  Tentar novamente
+                </Button>
+              </div>
+            )}
+
+            {notify.status === 'error' && (
+              <div
+                data-testid="site-topic-notify-error"
+                className="flex items-center justify-between gap-3 rounded-md border border-destructive px-3 py-2"
+              >
+                <p className="flex min-w-0 items-center gap-2 text-sm text-destructive">
+                  <AlertCircle className="size-4 shrink-0" />
+                  <span>{notifyErrorMessage(notify.source, notify.message)}</span>
+                </p>
+                <Button variant="outline" size="sm" onClick={retryNotify}>
+                  Tentar de novo
+                </Button>
+              </div>
+            )}
+
+            {reviewError && (
+              <div
+                data-testid="site-topic-review-error"
+                role="alert"
+                className="flex items-center gap-2 rounded-md border border-destructive px-3 py-2 text-sm text-destructive"
+              >
+                <AlertCircle className="size-4 shrink-0" />
+                <span>{reviewError}</span>
+              </div>
+            )}
+
+            <section className="rounded-md border border-border p-3">
+              <label htmlFor="site-topic-intro" className="mb-2 block text-sm font-semibold">
+                Introdução do tema
+                <span className="ml-1 text-xs font-normal text-muted-foreground">
+                  texto curto, aparece no topo da página do tema
+                </span>
+              </label>
+              <Textarea
+                id="site-topic-intro"
+                value={text}
+                onChange={(e) => {
+                  setReviewError(null)
+                  setText(e.target.value)
+                }}
+                aria-invalid={!!validationError}
+                className="min-h-40"
+              />
+              {validationError && <p className="mt-1 text-xs text-destructive">{validationError}</p>}
+            </section>
+          </div>
+        )}
+      </div>
+
+      {intro && (
+        <RegenerateDialog
+          open={isRegenerateOpen}
+          onOpenChange={setIsRegenerateOpen}
+          status={intro.status}
+          onConfirm={generate}
+          subject="topic"
+        />
+      )}
+    </div>
+  )
+}

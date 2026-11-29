@@ -607,6 +607,16 @@ describe('VideoListPanel', () => {
       expect(screen.queryByRole('tab')).not.toBeInTheDocument()
     })
 
+    it('story 33.10: mostra a alternância de seções recebida, só no variant site', () => {
+      const { rerender } = render(
+        <VideoListPanel videos={[createMockVideo()]} variant="site" sectionTabs={<div>Episódios | Temas</div>} />
+      )
+      expect(screen.getByText('Episódios | Temas')).toBeInTheDocument()
+
+      rerender(<VideoListPanel videos={[createMockVideo()]} variant="newsletter" sectionTabs={<div>Episódios | Temas</div>} />)
+      expect(screen.queryByText('Episódios | Temas')).not.toBeInTheDocument()
+    })
+
     it('mostra o selo do pacote do site no lugar do selo do vídeo', () => {
       const videos = [
         createMockVideo({ id: 'v1', title: 'Novo', status: 'sent' }),

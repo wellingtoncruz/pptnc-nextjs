@@ -48,4 +48,15 @@ describe('RegenerateDialog', () => {
     expect(onConfirm).not.toHaveBeenCalled()
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  it('story 33.10: tema, com os textos do tema', () => {
+    render(<RegenerateDialog open onOpenChange={vi.fn()} status="reviewed" onConfirm={vi.fn()} subject="topic" />)
+
+    expect(screen.getByText('Regerar a introdução deste tema?')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'O texto revisado será substituído por um novo e o tema volta para Rascunho. O texto sai do site até você revisar de novo.'
+      )
+    ).toBeInTheDocument()
+  })
 })

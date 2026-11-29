@@ -844,6 +844,10 @@ describe('DEFAULT_PROMPTS', () => {
     expect(DEFAULT_PROMPTS.site.site_package).toEqual({ description: '', expectedOutput: '' })
   })
 
+  it('site has site_topic_intro with empty default (Story 33.10)', () => {
+    expect(DEFAULT_PROMPTS.site.site_topic_intro).toEqual({ description: '', expectedOutput: '' })
+  })
+
   it('validates against PromptsSchema', () => {
     expect(() => PromptsSchema.parse(DEFAULT_PROMPTS)).not.toThrow()
   })
