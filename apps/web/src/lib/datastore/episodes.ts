@@ -104,8 +104,11 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
     if (process.env.NEXT_PHASE === "phase-production-build") {
       const visible = docs.filter((doc) => doc.data().youtubePrivacyStatus === "public");
       assertHasPublicEpisodes(visible.length, docs.length);
-      return sortByDisplayDate(
-        visible.map((doc) => mapDocumentToEpisode(doc.id, doc.data(), db, false))
+      return warnOnSlugProblems(
+        sortByDisplayDate(
+          visible.map((doc) => mapDocumentToEpisode(doc.id, doc.data(), db, false))
+        ),
+        visible.map((doc) => ({ id: doc.id, slug: doc.data().slug }))
       );
     }
 
@@ -187,12 +190,15 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
     });
 
     assertHasPublicEpisodes(visible.length, docs.length);
-    return sortByDisplayDate(
-      visible.map((doc) => {
-        const scheduled = scheduledNow.get(doc.id);
-        const data = scheduled ? { ...doc.data(), scheduledPublishAt: scheduled } : doc.data();
-        return mapDocumentToEpisode(doc.id, data, db, false);
-      })
+    return warnOnSlugProblems(
+      sortByDisplayDate(
+        visible.map((doc) => {
+          const scheduled = scheduledNow.get(doc.id);
+          const data = scheduled ? { ...doc.data(), scheduledPublishAt: scheduled } : doc.data();
+          return mapDocumentToEpisode(doc.id, data, db, false);
+        })
+      ),
+      visible.map((doc) => ({ id: doc.id, slug: doc.data().slug }))
     );
   } catch (error) {
     logger.error("Failed to load public episodes from Firestore", {
@@ -226,6 +232,42 @@ function compareTimeDesc(a: Date | string, b: Date | string): number {
   const ta = toTime(a);
   const tb = toTime(b);
   return ta === tb ? 0 : ta > tb ? -1 : 1;
+}
+
+const SLUG_FORMAT = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * Story 33.25: só registra aviso, sem mudar o comportamento, quando dois
+ * episódios públicos têm o mesmo slug (o segundo fica sem página) ou quando o
+ * slug gravado no banco está fora do formato. Devolve a lista sem alteração.
+ */
+function warnOnSlugProblems(
+  episodes: Episode[],
+  stored: { id: string; slug: unknown }[]
+): Episode[] {
+  const bySlug = new Map<string, string[]>();
+  for (const ep of episodes) {
+    bySlug.set(ep.slug, [...(bySlug.get(ep.slug) ?? []), ep.id]);
+  }
+  for (const [slug, ids] of bySlug) {
+    if (ids.length > 1) {
+      logger.warn("Slug repetido na lista pública de episódios", {
+        service: "episodes",
+        slug,
+        ids,
+      });
+    }
+  }
+  for (const { id, slug } of stored) {
+    if (slug && (typeof slug !== "string" || !SLUG_FORMAT.test(slug))) {
+      logger.warn("Slug gravado fora do formato", {
+        service: "episodes",
+        id,
+        slug,
+      });
+    }
+  }
+  return episodes;
 }
 
 function assertHasPublicEpisodes(publicCount: number, totalDocs: number): void {
@@ -490,6 +532,13 @@ export function clearTopicsCache(): void {
  * Falls back to topic-based matching if the episode has no embedding.
  * Cached per episode with 1-hour TTL for granular revalidation.
  *
+ * Story 33.25: só episódios da lista pública (com página). O resultado da
+ * busca por semelhança que não está na lista é descartado e a lista é
+ * completada pelos relacionados por tema até o limite. A lista pública é lida
+ * aqui, fora do cache dos relacionados, e entra na função em cache pelo
+ * fechamento: lê-la de dentro do cache faria uma leitura completa da lista
+ * por episódio gerado.
+ *
  * @param currentEpisode - The episode to find related content for
  * @param limit - Maximum number of related episodes to return (default: 4)
  * @returns Array of related episodes
@@ -498,13 +547,13 @@ export async function getRelatedEpisodes(
   currentEpisode: Episode,
   limit: number = 4
 ): Promise<Episode[]> {
+  const publicEpisodes = await getCachedAllEpisodes();
+
   const cachedFn = unstable_cache(
     async () => {
+      let vectorResults: Episode[] = [];
       try {
-        const vectorResults = await getRelatedByVector(currentEpisode, limit);
-        if (vectorResults.length > 0) {
-          return vectorResults;
-        }
+        vectorResults = await getRelatedByVector(currentEpisode, limit, publicEpisodes);
       } catch (error) {
         logger.warn("Vector search failed, falling back to topic matching", {
           service: "episodes",
@@ -513,25 +562,46 @@ export async function getRelatedEpisodes(
         });
       }
 
-      // Fallback: topic-based matching
-      return getRelatedByTopics(currentEpisode, limit);
+      if (vectorResults.length >= limit) {
+        return vectorResults;
+      }
+
+      // Completa (ou substitui, sem resultado por semelhança) com os
+      // relacionados por tema, sem repetir episódio.
+      const taken = new Set(vectorResults.map((ep) => ep.id));
+      const byTopics = getRelatedByTopics(
+        currentEpisode,
+        limit,
+        publicEpisodes.filter((ep) => !taken.has(ep.id))
+      );
+      return [...vectorResults, ...byTopics].slice(0, limit);
     },
-    [`related-episodes-${currentEpisode.youtubeId}`],
+    [`related-episodes-${currentEpisode.youtubeId}`, String(limit)],
     { revalidate: CACHE_REVALIDATE, tags: [`episode-related-${currentEpisode.youtubeId}`, "episodes"] }
   );
 
-  return cachedFn();
+  // O resultado em cache (1 h) foi montado com a lista da época: só passa o
+  // que ainda está na lista pública atual, com os dados (e o slug) dela.
+  const currentById = new Map(publicEpisodes.map((ep) => [ep.id, ep]));
+  const cached = await cachedFn();
+  return cached.flatMap((ep) => {
+    const current = currentById.get(ep.id);
+    return current ? [current] : [];
+  });
 }
 
 /**
  * Finds related episodes via Firestore vector search (findNearest).
  * Requires the episode to have a summaryVector embedding.
+ * Story 33.25: devolve só episódios da lista pública, com os dados (e o slug)
+ * da própria lista, para o link apontar para a página que existe.
  *
  * @returns Related episodes, or empty array if no embedding available
  */
 async function getRelatedByVector(
   currentEpisode: Episode,
-  limit: number
+  limit: number,
+  publicEpisodes: Episode[]
 ): Promise<Episode[]> {
   const db = await getFirestoreClient();
 
@@ -563,12 +633,15 @@ async function getRelatedByVector(
 
   const snapshot = await withTimeout(vectorQuery.get(), FIRESTORE_READ_TIMEOUT_MS, "related.nearest");
 
-  // Map results, excluding the current episode
+  // Map results, excluding the current episode and any episode without a page
+  const publicById = new Map(publicEpisodes.map((ep) => [ep.id, ep]));
   const results: Episode[] = [];
   for (const doc of snapshot.docs) {
     if (doc.id === currentEpisode.youtubeId) continue;
     if (results.length >= limit) break;
-    results.push(mapDocumentToEpisode(doc.id, doc.data(), db, false));
+    const publicEpisode = publicById.get(doc.id);
+    if (!publicEpisode) continue;
+    results.push(publicEpisode);
   }
 
   return results;
@@ -576,14 +649,15 @@ async function getRelatedByVector(
 
 /**
  * Finds related episodes based on shared topics (legacy fallback).
- * Used when the episode has no embedding vector.
+ * Used when the episode has no embedding vector, and to complete the
+ * vector results (story 33.25). `publicEpisodes` é a lista pública já lida.
  */
-async function getRelatedByTopics(
+function getRelatedByTopics(
   currentEpisode: Episode,
-  limit: number
-): Promise<Episode[]> {
-  const allEpisodes = await getCachedAllEpisodes();
-  const candidates = allEpisodes.filter((ep) => ep.id !== currentEpisode.id);
+  limit: number,
+  publicEpisodes: Episode[]
+): Episode[] {
+  const candidates = publicEpisodes.filter((ep) => ep.id !== currentEpisode.id);
 
   if (currentEpisode.topics.length === 0) {
     return candidates.slice(0, limit);
@@ -623,12 +697,15 @@ async function getRelatedByTopics(
 }
 
 /**
- * Generates a URL-friendly slug from a title
+ * Generates a URL-friendly slug from a title. Usada só quando o episódio não
+ * tem `slug` gravado pela IAra. A cópia da IAra passa pela mesma tabela de
+ * casos (`packages/types/fixtures/slug-cases.json`, story 33.25): mudar esta
+ * regra muda endereços publicados.
  *
  * @param title - The episode title
  * @returns A URL-friendly slug
  */
-function generateSlugFromTitle(title: string): string {
+export function generateSlugFromTitle(title: string): string {
   return title
     .toLowerCase()
     .normalize("NFD")
@@ -675,7 +752,8 @@ function mapDocumentToEpisode(
 
   const youtubeId = docId;
 
-  // Generate slug from title if not present (future field)
+  // Story 33.25: o slug gravado pela IAra prevalece e nunca é recalculado;
+  // sem ele, o slug calculado do título (como antes). O site não grava slug.
   const slug = entity.slug || generateSlugFromTitle(entity.title || "");
 
   // Thumbnail URL: always use the standard YouTube URL based on videoId.

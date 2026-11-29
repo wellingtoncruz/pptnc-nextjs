@@ -65,7 +65,7 @@ export interface EpisodeContentDetails {
 export interface Episode {
   /** Unique identifier for the episode (Firestore document ID = YouTube video ID) */
   id: string;
-  /** URL-friendly slug for the episode (future field, derived from title if not present) */
+  /** URL-friendly slug: o `slug` gravado pela IAra no episódio; sem ele, derivado do título */
   slug: string;
   /** Episode title */
   title: string;
@@ -157,9 +157,9 @@ export interface EpisodeEntity {
   videoOwnerChannelTitle: string;
   /** Position in playlist */
   position: number;
-  // Future fields (optional)
-  /** URL-friendly slug (future) */
+  /** URL-friendly slug, gravado pela IAra (story 33.25); o site só lê */
   slug?: string;
+  // Future fields (optional)
   /** Spotify URL (future) */
   spotifyUrl?: string;
   /** Audio URL (future) */

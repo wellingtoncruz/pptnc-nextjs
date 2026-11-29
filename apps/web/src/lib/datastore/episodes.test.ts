@@ -1,12 +1,29 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-// Mock next/cache before any imports that use it
+// Mock next/cache before any imports that use it. Repasse que registra as
+// chaves das funções em cache em execução (33.25: saber se a lista pública é
+// lida de dentro do cache dos relacionados).
+// `presetCache`: valor devolvido no lugar de executar `fn` (cache já cheio).
+const { activeCacheKeys, presetCache } = vi.hoisted(() => ({
+  activeCacheKeys: [] as string[],
+  presetCache: new Map<string, unknown>(),
+}));
 vi.mock("next/cache", () => ({
   unstable_cache: <T extends (...args: unknown[]) => Promise<unknown>>(
     fn: T,
-    _keyParts?: string[],
+    keyParts?: string[],
     _options?: { revalidate?: number; tags?: string[] }
-  ) => fn,
+  ) =>
+    (async (...args: unknown[]) => {
+      const key = (keyParts ?? []).join("|");
+      if (presetCache.has(key)) return presetCache.get(key);
+      activeCacheKeys.push(key);
+      try {
+        return await fn(...args);
+      } finally {
+        activeCacheKeys.splice(activeCacheKeys.lastIndexOf(key), 1);
+      }
+    }) as unknown as T,
 }));
 
 // Mock functions for Firestore query chain
@@ -15,6 +32,7 @@ const mockOrderBy = vi.fn().mockReturnThis();
 const mockSelect = vi.fn().mockReturnThis();
 const mockGet = vi.fn();
 const mockDocGet = vi.fn();
+const mockNearestGet = vi.fn();
 const mockBatchUpdate = vi.fn();
 const mockBatchCommit = vi.fn().mockResolvedValue(undefined);
 
@@ -37,6 +55,7 @@ vi.mock("@google-cloud/firestore", () => {
         },
         get: () => mockGet(path),
         doc: (id: string) => ({ get: () => mockDocGet(id) }),
+        findNearest: () => ({ get: () => mockNearestGet() }),
       };
     }
     batch() {
@@ -1216,6 +1235,199 @@ describe("getRelatedEpisodes", () => {
     expect(related[1].id).toBe("other2");
   });
 
+  describe("33.25: busca por semelhança só com episódios com página", () => {
+    const vectorDoc = (id: string) => ({ id, data: () => ({ title: `Título ${id}` }) });
+    const withVector = () =>
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({ summaryVector: { toArray: () => [0.1, 0.2] } }),
+      });
+
+    afterEach(() => {
+      mockDocGet.mockReset();
+      mockNearestGet.mockReset();
+    });
+
+    it("descarta o resultado que não está na lista pública e completa com os relacionados por tema", async () => {
+      const docs = [
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "similar"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-03T00:00:00Z" }, "tema"),
+        createMockDocument(
+          { topics: ["tech"], publishedAt: "2022-01-04T00:00:00Z", youtubePrivacyStatus: "unlisted" },
+          "sem-pagina"
+        ),
+      ];
+      mockGet.mockResolvedValue({ docs, empty: false });
+      const episodes = await getEpisodes();
+      const currentEpisode = episodes.find((e) => e.id === "current")!;
+      withVector();
+      mockNearestGet.mockResolvedValueOnce({
+        docs: [vectorDoc("current"), vectorDoc("sem-pagina"), vectorDoc("similar")],
+      });
+
+      const related = await getRelatedEpisodes(currentEpisode, 2);
+
+      expect(related.map((e) => e.id)).toEqual(["similar", "tema"]);
+    });
+
+    it("usa os dados da lista pública, com o slug gravado, e não os do resultado da busca", async () => {
+      const docs = [
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+        createMockDocument(
+          { topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z", slug: "slug-gravado" },
+          "similar"
+        ),
+      ];
+      mockGet.mockResolvedValue({ docs, empty: false });
+      const episodes = await getEpisodes();
+      const currentEpisode = episodes.find((e) => e.id === "current")!;
+      withVector();
+      mockNearestGet.mockResolvedValueOnce({ docs: [vectorDoc("similar")] });
+
+      const related = await getRelatedEpisodes(currentEpisode, 1);
+
+      expect(related.map((e) => e.slug)).toEqual(["slug-gravado"]);
+    });
+
+    it("não repete episódio ao completar com os relacionados por tema", async () => {
+      const docs = [
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-05T00:00:00Z" }, "similar"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-03T00:00:00Z" }, "tema"),
+      ];
+      mockGet.mockResolvedValue({ docs, empty: false });
+      const episodes = await getEpisodes();
+      const currentEpisode = episodes.find((e) => e.id === "current")!;
+      withVector();
+      mockNearestGet.mockResolvedValueOnce({ docs: [vectorDoc("similar")] });
+
+      const related = await getRelatedEpisodes(currentEpisode, 4);
+
+      expect(related.map((e) => e.id)).toEqual(["similar", "tema"]);
+    });
+
+    it("lê a lista pública uma vez, fora da função em cache dos relacionados", async () => {
+      const docs = [
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "similar"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-03T00:00:00Z" }, "tema"),
+      ];
+      mockGet.mockResolvedValue({ docs, empty: false });
+      const episodes = await getEpisodes();
+      const currentEpisode = episodes.find((e) => e.id === "current")!;
+      const keysAtListRead: string[][] = [];
+      mockGet.mockReset();
+      mockGet.mockImplementation(async () => {
+        keysAtListRead.push([...activeCacheKeys]);
+        return { docs, empty: false };
+      });
+      withVector();
+      mockNearestGet.mockResolvedValueOnce({ docs: [vectorDoc("sem-pagina")] });
+
+      const related = await getRelatedEpisodes(currentEpisode, 2);
+
+      expect(related.map((e) => e.id)).toEqual(["tema", "similar"]);
+      expect(keysAtListRead).toHaveLength(1);
+      expect(keysAtListRead[0].some((k) => k.startsWith("related-episodes-"))).toBe(false);
+    });
+
+    it("cai nos relacionados por tema quando a busca por semelhança lança", async () => {
+      const docs = [
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "a"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-03T00:00:00Z" }, "b"),
+      ];
+      mockGet.mockResolvedValue({ docs, empty: false });
+      const episodes = await getEpisodes();
+      const currentEpisode = episodes.find((e) => e.id === "current")!;
+      withVector();
+      mockNearestGet.mockRejectedValueOnce(new Error("FAILED_PRECONDITION"));
+
+      const related = await getRelatedEpisodes(currentEpisode, 4);
+
+      expect(related.map((e) => e.id)).toEqual(["b", "a"]);
+    });
+
+    it.each([
+      ["só o próprio episódio", ["current"]],
+      ["só episódios sem página", ["sem-pagina", "outro-sem-pagina"]],
+    ])("busca devolve %s: tudo por tema", async (_label, ids) => {
+      const docs = [
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "a"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-03T00:00:00Z" }, "b"),
+      ];
+      mockGet.mockResolvedValue({ docs, empty: false });
+      const episodes = await getEpisodes();
+      const currentEpisode = episodes.find((e) => e.id === "current")!;
+      withVector();
+      mockNearestGet.mockResolvedValueOnce({ docs: ids.map(vectorDoc) });
+
+      const related = await getRelatedEpisodes(currentEpisode, 4);
+
+      expect(related.map((e) => e.id)).toEqual(["b", "a"]);
+    });
+
+    it("episódio sem documento para o vetor: por tema, sem chamar a busca", async () => {
+      const docs = [
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "a"),
+      ];
+      mockGet.mockResolvedValue({ docs, empty: false });
+      const episodes = await getEpisodes();
+      const currentEpisode = episodes.find((e) => e.id === "current")!;
+      mockDocGet.mockResolvedValueOnce({ exists: false, data: () => undefined });
+
+      const related = await getRelatedEpisodes(currentEpisode, 4);
+
+      expect(related.map((e) => e.id)).toEqual(["a"]);
+      expect(mockNearestGet).not.toHaveBeenCalled();
+    });
+
+    it("tira do resultado em cache o episódio que saiu da lista pública atual", async () => {
+      const before = [
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "saiu"),
+        createMockDocument({ topics: ["tech"], publishedAt: "2022-01-03T00:00:00Z" }, "ficou"),
+      ];
+      mockGet.mockResolvedValue({ docs: before, empty: false });
+      const episodes = await getEpisodes();
+      const currentEpisode = episodes.find((e) => e.id === "current")!;
+      // Resultado em cache montado com a lista antiga (ainda com "saiu");
+      // a lista atual, lida fora do cache, já não o tem.
+      const stale = ["saiu", "ficou"].map((id) => episodes.find((e) => e.id === id)!);
+      presetCache.set("related-episodes-current|4", stale);
+      mockGet.mockResolvedValue({ docs: [before[0], before[2]], empty: false });
+
+      try {
+        const related = await getRelatedEpisodes(currentEpisode, 4);
+        expect(related.map((e) => e.id)).toEqual(["ficou"]);
+      } finally {
+        presetCache.clear();
+      }
+    });
+  });
+
+  it("33.25: a chave do cache dos relacionados inclui o limite", async () => {
+    const docs = [
+      createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+      createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "a"),
+      createMockDocument({ topics: ["tech"], publishedAt: "2022-01-03T00:00:00Z" }, "b"),
+    ];
+    mockGet.mockResolvedValue({ docs, empty: false });
+    const episodes = await getEpisodes();
+    const currentEpisode = episodes.find((e) => e.id === "current")!;
+    presetCache.set("related-episodes-current|1", [episodes.find((e) => e.id === "a")!]);
+
+    try {
+      expect((await getRelatedEpisodes(currentEpisode, 1)).map((e) => e.id)).toEqual(["a"]);
+      expect((await getRelatedEpisodes(currentEpisode, 2)).map((e) => e.id)).toEqual(["b", "a"]);
+    } finally {
+      presetCache.clear();
+    }
+  });
+
   it("matches topics case-insensitively", async () => {
     const docs = [
       createMockDocument({ topics: ["Tech", "AI"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
@@ -1477,5 +1689,64 @@ describe("getEpisodes — SSG build phase skips reconciliation", () => {
     mockGet.mockResolvedValue({ docs, empty: false });
 
     await expect(getEpisodes()).rejects.toThrow(/Nenhum episódio público/);
+  });
+});
+
+describe("33.25: avisos de slug na lista pública", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetFirestoreClient();
+    mockVisibilitySafe.mockResolvedValue(new Map());
+  });
+
+  const slugWarnings = () =>
+    mockLogger.warn.mock.calls.filter(([msg]) => String(msg).toLowerCase().includes("slug"));
+
+  it("avisa slug repetido com os ids, sem tirar episódio da lista", async () => {
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({ title: "Mesmo Título" }, "a"),
+        createMockDocument({ title: "Mesmo título!" }, "b"),
+      ],
+      empty: false,
+    });
+
+    const episodes = await getEpisodes();
+
+    expect(episodes).toHaveLength(2);
+    expect(slugWarnings()).toEqual([
+      [
+        "Slug repetido na lista pública de episódios",
+        expect.objectContaining({ slug: "mesmo-titulo", ids: expect.arrayContaining(["a", "b"]) }),
+      ],
+    ]);
+  });
+
+  it("avisa slug gravado fora do formato, e o site continua usando o slug gravado", async () => {
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({ slug: "Fora_Do-Formato-" }, "x"),
+        createMockDocument({ slug: "no-formato-1" }, "y"),
+      ],
+      empty: false,
+    });
+
+    const episodes = await getEpisodes();
+
+    expect(episodes.map((e) => e.slug).sort()).toEqual(["Fora_Do-Formato-", "no-formato-1"]);
+    expect(slugWarnings()).toEqual([
+      ["Slug gravado fora do formato", expect.objectContaining({ id: "x", slug: "Fora_Do-Formato-" })],
+    ]);
+  });
+
+  it("sem repetição e sem slug fora do formato: nenhum aviso", async () => {
+    mockGet.mockResolvedValue({
+      docs: [createMockDocument({ title: "Um" }, "a"), createMockDocument({ slug: "dois" }, "b")],
+      empty: false,
+    });
+
+    await getEpisodes();
+
+    expect(slugWarnings()).toEqual([]);
   });
 });
