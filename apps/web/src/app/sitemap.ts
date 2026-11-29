@@ -1,13 +1,17 @@
 import type { MetadataRoute } from "next";
 
-import { getEpisodes } from "@/lib/datastore/episodes";
+import { getEpisodes, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
   // Falha de leitura propaga (o build falha). Nunca um sitemap sem episódios.
-  const episodes = await withTimeout(getEpisodes(), PAGE_DATA_TIMEOUT_MS, "sitemap");
+  const [episodes, topics] = await withTimeout(
+    Promise.all([getEpisodes(), getTopicsWithEpisodes()]),
+    PAGE_DATA_TIMEOUT_MS,
+    "sitemap"
+  );
 
   // For dynamic pages (home, episodes list), use the most recent episode date
   const latestEpisodeDate =
@@ -55,5 +59,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
-  return [...staticPages, ...episodePages];
+  // Páginas de tema: data do episódio mais recente do tema
+  const topicPages: MetadataRoute.Sitemap = topics.map((topic) => ({
+    url: `${baseUrl}/temas/${topic.slug}`,
+    lastModified: topic.latestPublishedAt,
+    changeFrequency: "weekly" as const,
+    priority: 0.7,
+  }));
+
+  return [...staticPages, ...topicPages, ...episodePages];
 }

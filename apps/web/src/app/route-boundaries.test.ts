@@ -48,12 +48,12 @@ describe("sem conteúdo escondido por streaming", () => {
 });
 
 /**
- * Episódio e home são pré-gerados. Ler `searchParams`, `headers()`,
+ * Episódio, tema e home são pré-gerados. Ler `searchParams`, `headers()`,
  * `cookies()` ou `connection()` no servidor torna a rota dinâmica: cada visita
  * monta a página de novo e depende do banco. O link `?t=&tab=` do episódio é
  * lido no navegador (`parseEpisodeDeepLink`).
  */
-describe.each(["episodios/[slug]/page.tsx", "page.tsx"])("app/%s sem API dinâmica", (relative) => {
+describe.each(["episodios/[slug]/page.tsx", "temas/[slug]/page.tsx", "page.tsx"])("app/%s sem API dinâmica", (relative) => {
   const source = stripComments(readFileSync(path.join(APP_DIR, relative), "utf8"));
 
   it.each(["searchParams", "headers(", "cookies(", "connection("])("não usa %s", (api) => {

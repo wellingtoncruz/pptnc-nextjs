@@ -39,37 +39,35 @@ describe("TopicFilter", () => {
     expect(todosBadge).toBeInTheDocument();
   });
 
-  it("generates correct URLs for topics", () => {
-    render(<TopicFilter topics={["Tech"]} baseUrl="/episodios" />);
+  it("cada tema aponta para a página do tema", () => {
+    render(<TopicFilter topics={["Tech", "Inteligência Artificial"]} />);
 
-    const techLink = screen.getByText("Tech").closest("a");
-    expect(techLink).toHaveAttribute("href", "/episodios?topic=Tech");
-  });
-
-  it("generates correct URL for clearing filter", () => {
-    render(
-      <TopicFilter topics={["Tech"]} activeTopic="Tech" baseUrl="/episodios" />
+    expect(screen.getByText("Tech").closest("a")).toHaveAttribute("href", "/temas/tech");
+    expect(screen.getByText("Inteligência Artificial").closest("a")).toHaveAttribute(
+      "href",
+      "/temas/inteligencia-artificial"
     );
-
-    const todosLink = screen.getByText("Todos").closest("a");
-    expect(todosLink).toHaveAttribute("href", "/episodios");
   });
 
-  it("encodes special characters in topic URLs", () => {
-    render(<TopicFilter topics={["C++"]} baseUrl="/episodios" />);
+  it("'Todos' aponta para /episodios, com ou sem tema ativo", () => {
+    const { rerender } = render(<TopicFilter topics={["Tech"]} activeTopic="Tech" />);
+    expect(screen.getByText("Todos").closest("a")).toHaveAttribute("href", "/episodios");
 
-    const link = screen.getByText("C++").closest("a");
-    expect(link).toHaveAttribute("href", "/episodios?topic=C%2B%2B");
+    rerender(<TopicFilter topics={["Tech"]} />);
+    expect(screen.getByText("Todos").closest("a")).toHaveAttribute("href", "/episodios");
   });
 
-  it("uses default baseUrl when not provided", () => {
-    render(<TopicFilter topics={["Tech"]} />);
+  it("caracteres especiais saem do slug", () => {
+    render(<TopicFilter topics={["C++"]} />);
 
-    const techLink = screen.getByText("Tech").closest("a");
-    expect(techLink).toHaveAttribute("href", "/episodios?topic=Tech");
+    expect(screen.getByText("C++").closest("a")).toHaveAttribute("href", "/temas/c");
+  });
 
-    const todosLink = screen.getByText("Todos").closest("a");
-    expect(todosLink).toHaveAttribute("href", "/episodios");
+  it("nenhum link usa ?topic=", () => {
+    const { container } = render(<TopicFilter topics={["Tech", "Cloud"]} activeTopic="Cloud" />);
+
+    const hrefs = Array.from(container.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs.some((href) => href?.includes("?topic="))).toBe(false);
   });
 
   it("has accessible navigation role", () => {

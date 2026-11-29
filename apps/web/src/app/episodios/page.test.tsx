@@ -5,9 +5,7 @@ import { render, screen } from "@testing-library/react";
 vi.mock("@/lib/datastore/episodes", () => ({
   getEpisodes: vi.fn(),
   getEpisodesCount: vi.fn(),
-  getEpisodesByTopic: vi.fn(),
-  getEpisodesCountByTopic: vi.fn(),
-  getAllTopics: vi.fn(),
+  getTopicsWithEpisodes: vi.fn(),
 }));
 
 // Mock the EpisodeCard component
@@ -33,17 +31,20 @@ vi.mock("@/components/episode/topic-filter", () => ({
 import {
   getEpisodes,
   getEpisodesCount,
-  getEpisodesByTopic,
-  getEpisodesCountByTopic,
-  getAllTopics,
+  getTopicsWithEpisodes,
 } from "@/lib/datastore/episodes";
 import EpisodesPage from "./page";
 
 const mockGetEpisodes = vi.mocked(getEpisodes);
 const mockGetEpisodesCount = vi.mocked(getEpisodesCount);
-const mockGetEpisodesByTopic = vi.mocked(getEpisodesByTopic);
-const mockGetEpisodesCountByTopic = vi.mocked(getEpisodesCountByTopic);
-const mockGetAllTopics = vi.mocked(getAllTopics);
+const mockGetTopicsWithEpisodes = vi.mocked(getTopicsWithEpisodes);
+const topicsNamed = (...names: string[]) =>
+  names.map((name) => ({
+    name,
+    slug: name.toLowerCase(),
+    count: 1,
+    latestPublishedAt: new Date("2026-01-01"),
+  }));
 
 // Helper to create mock episodes
 const createMockEpisode = (id: string, title: string) => ({
@@ -87,7 +88,7 @@ describe("EpisodesPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // Default: no topics available
-    mockGetAllTopics.mockResolvedValue([]);
+    mockGetTopicsWithEpisodes.mockResolvedValue([]);
   });
 
   it("renders episode list with cards", async () => {
@@ -247,7 +248,7 @@ describe("EpisodesPage", () => {
     it("renders topic filter when topics exist", async () => {
       mockGetEpisodes.mockResolvedValue([createMockEpisode("1", "Test")]);
       mockGetEpisodesCount.mockResolvedValue(1);
-      mockGetAllTopics.mockResolvedValue(["Cloud", "DevOps", "Agilidade"]);
+      mockGetTopicsWithEpisodes.mockResolvedValue(topicsNamed("Agilidade", "Cloud", "DevOps"));
 
       const searchParams = Promise.resolve({});
       const page = await EpisodesPage({ searchParams });
@@ -260,7 +261,7 @@ describe("EpisodesPage", () => {
     it("does not render topic filter when no topics exist", async () => {
       mockGetEpisodes.mockResolvedValue([createMockEpisode("1", "Test")]);
       mockGetEpisodesCount.mockResolvedValue(1);
-      mockGetAllTopics.mockResolvedValue([]);
+      mockGetTopicsWithEpisodes.mockResolvedValue([]);
 
       const searchParams = Promise.resolve({});
       const page = await EpisodesPage({ searchParams });
@@ -269,60 +270,33 @@ describe("EpisodesPage", () => {
       expect(screen.queryByTestId("topic-filter")).not.toBeInTheDocument();
     });
 
-    it("fetches episodes by topic when topic param is present", async () => {
-      const mockEpisodes = [createMockEpisode("1", "Topic Episode")];
-      mockGetEpisodesByTopic.mockResolvedValue(mockEpisodes);
-      mockGetEpisodesCountByTopic.mockResolvedValue(1);
-      mockGetAllTopics.mockResolvedValue(["Cloud"]);
+    it("chips na ordem recebida, sem tema ativo", async () => {
+      mockGetEpisodes.mockResolvedValue([createMockEpisode("1", "Test")]);
+      mockGetEpisodesCount.mockResolvedValue(1);
+      mockGetTopicsWithEpisodes.mockResolvedValue(topicsNamed("Agilidade", "Cloud"));
 
-      const searchParams = Promise.resolve({ topic: "Cloud" });
-      const page = await EpisodesPage({ searchParams });
-      render(page);
+      render(await EpisodesPage({ searchParams: Promise.resolve({}) }));
 
-      expect(mockGetEpisodesByTopic).toHaveBeenCalledWith("Cloud", { limit: 12, offset: 0 });
-      expect(mockGetEpisodesCountByTopic).toHaveBeenCalledWith("Cloud");
-      expect(mockGetEpisodes).not.toHaveBeenCalled();
+      const filter = screen.getByTestId("topic-filter");
+      expect(filter).not.toHaveAttribute("data-active");
+      expect(screen.getAllByTestId("topic-badge").map((b) => b.textContent)).toEqual([
+        "Agilidade",
+        "Cloud",
+      ]);
     });
 
-    it("shows topic name in episode count when filtered", async () => {
-      mockGetEpisodesByTopic.mockResolvedValue([createMockEpisode("1", "Test")]);
-      mockGetEpisodesCountByTopic.mockResolvedValue(5);
-      mockGetAllTopics.mockResolvedValue(["Cloud"]);
-
-      const searchParams = Promise.resolve({ topic: "Cloud" });
-      const page = await EpisodesPage({ searchParams });
-      render(page);
-
-      expect(screen.getByText(/em "Cloud"/)).toBeInTheDocument();
-    });
-
-    it("shows empty state with topic message when no episodes match filter", async () => {
-      mockGetEpisodesByTopic.mockResolvedValue([]);
-      mockGetEpisodesCountByTopic.mockResolvedValue(0);
-      mockGetAllTopics.mockResolvedValue(["Cloud"]);
-
-      const searchParams = Promise.resolve({ topic: "Cloud" });
-      const page = await EpisodesPage({ searchParams });
-      render(page);
-
-      expect(screen.getByText(/Nenhum episódio em "Cloud"/)).toBeInTheDocument();
-      expect(screen.getByText("Ver todos os episódios")).toBeInTheDocument();
-    });
-
-    it("preserves topic param in pagination links", async () => {
-      const mockEpisodes = Array.from({ length: 12 }, (_, i) =>
-        createMockEpisode(`${i + 1}`, `Episode ${i + 1}`)
+    it("links de paginação não carregam ?topic=", async () => {
+      mockGetEpisodes.mockResolvedValue(
+        Array.from({ length: 12 }, (_, i) => createMockEpisode(`${i + 1}`, `Episode ${i + 1}`))
       );
-      mockGetEpisodesByTopic.mockResolvedValue(mockEpisodes);
-      mockGetEpisodesCountByTopic.mockResolvedValue(24);
-      mockGetAllTopics.mockResolvedValue(["Cloud"]);
+      mockGetEpisodesCount.mockResolvedValue(24);
 
-      const searchParams = Promise.resolve({ topic: "Cloud" });
-      const page = await EpisodesPage({ searchParams });
-      render(page);
+      render(await EpisodesPage({ searchParams: Promise.resolve({}) }));
 
-      const nextLink = screen.getByRole("link", { name: "Próxima" });
-      expect(nextLink).toHaveAttribute("href", "/episodios?page=2&topic=Cloud");
+      expect(screen.getByRole("link", { name: "Próxima" })).toHaveAttribute(
+        "href",
+        "/episodios?page=2"
+      );
     });
   });
 
@@ -335,7 +309,7 @@ describe("EpisodesPage", () => {
     it("propaga o erro da lista de episódios", async () => {
       mockGetEpisodes.mockRejectedValue(new Error("firestore down"));
       mockGetEpisodesCount.mockResolvedValue(0);
-      mockGetAllTopics.mockResolvedValue([]);
+      mockGetTopicsWithEpisodes.mockResolvedValue([]);
 
       await expect(EpisodesPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
         "firestore down"
@@ -345,21 +319,11 @@ describe("EpisodesPage", () => {
     it("propaga o erro dos temas", async () => {
       mockGetEpisodes.mockResolvedValue([]);
       mockGetEpisodesCount.mockResolvedValue(0);
-      mockGetAllTopics.mockRejectedValue(new Error("topics timeout"));
+      mockGetTopicsWithEpisodes.mockRejectedValue(new Error("topics timeout"));
 
       await expect(EpisodesPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
         "topics timeout"
       );
-    });
-
-    it("propaga o erro do filtro por tema", async () => {
-      mockGetEpisodesByTopic.mockRejectedValue(new Error("firestore down"));
-      mockGetEpisodesCountByTopic.mockResolvedValue(0);
-      mockGetAllTopics.mockResolvedValue(["Cloud"]);
-
-      await expect(
-        EpisodesPage({ searchParams: Promise.resolve({ topic: "Cloud" }) })
-      ).rejects.toThrow("firestore down");
     });
   });
 });

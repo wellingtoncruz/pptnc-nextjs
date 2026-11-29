@@ -7,14 +7,13 @@ import { Button } from "@/components/ui/button";
 import {
   getEpisodes,
   getEpisodesCount,
-  getEpisodesByTopic,
-  getEpisodesCountByTopic,
-  getAllTopics,
+  getTopicsWithEpisodes,
 } from "@/lib/datastore/episodes";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
 import type { Metadata } from "next";
 import type { Episode } from "@/types";
+import type { TopicWithEpisodes } from "@/lib/datastore/episodes";
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
@@ -44,7 +43,8 @@ export const revalidate = 3600;
 const EPISODES_PER_PAGE = 12;
 
 interface EpisodesPageProps {
-  searchParams: Promise<{ page?: string; topic?: string }>;
+  // `?topic=` responde 301 para /temas/{slug} no middleware (33.8).
+  searchParams: Promise<{ page?: string }>;
 }
 
 export default async function EpisodesPage({ searchParams }: EpisodesPageProps) {
@@ -52,39 +52,27 @@ export default async function EpisodesPage({ searchParams }: EpisodesPageProps) 
   const parsedPage = parseInt(params.page || "1", 10);
   const page = Number.isNaN(parsedPage) ? 1 : Math.max(1, parsedPage);
   const offset = (page - 1) * EPISODES_PER_PAGE;
-  const activeTopic = params.topic;
 
   // Falha de leitura propaga e a página responde erro, nunca uma listagem
   // vazia. Execute ALL queries in parallel for maximum performance.
-  const [episodes, totalCount, topics]: [Episode[], number, string[]] = await withTimeout(
-    activeTopic
-      ? Promise.all([
-          getEpisodesByTopic(activeTopic, { limit: EPISODES_PER_PAGE, offset }),
-          getEpisodesCountByTopic(activeTopic),
-          getAllTopics(),
-        ])
-      : Promise.all([
-          getEpisodes({ limit: EPISODES_PER_PAGE, offset }),
-          getEpisodesCount(),
-          getAllTopics(),
-        ]),
-    PAGE_DATA_TIMEOUT_MS,
-    "episodios"
-  );
+  const [episodes, totalCount, topicsWithEpisodes]: [Episode[], number, TopicWithEpisodes[]] =
+    await withTimeout(
+      Promise.all([
+        getEpisodes({ limit: EPISODES_PER_PAGE, offset }),
+        getEpisodesCount(),
+        getTopicsWithEpisodes(),
+      ]),
+      PAGE_DATA_TIMEOUT_MS,
+      "episodios"
+    );
+  // Chips só dos temas com episódio público (cada um tem página própria).
+  const topics = topicsWithEpisodes.map((topic) => topic.name);
 
   const totalPages = Math.ceil(totalCount / EPISODES_PER_PAGE) || 1;
   const hasNextPage = page < totalPages;
   const hasPrevPage = page > 1;
 
-  // Build pagination URL preserving topic param
-  const buildPageUrl = (pageNum: number) => {
-    const urlParams = new URLSearchParams();
-    urlParams.set("page", pageNum.toString());
-    if (activeTopic) {
-      urlParams.set("topic", activeTopic);
-    }
-    return `/episodios?${urlParams.toString()}`;
-  };
+  const buildPageUrl = (pageNum: number) => `/episodios?page=${pageNum}`;
 
   return (
     <Container className="py-8 lg:py-12">
@@ -98,7 +86,7 @@ export default async function EpisodesPage({ searchParams }: EpisodesPageProps) 
       {/* Topic Filters */}
       {topics.length > 0 && (
         <section className="mt-6" aria-label="Filtros">
-          <TopicFilter topics={topics} activeTopic={activeTopic} />
+          <TopicFilter topics={topics} />
         </section>
       )}
 
@@ -108,7 +96,6 @@ export default async function EpisodesPage({ searchParams }: EpisodesPageProps) 
           Mostrando {Math.min(offset + 1, totalCount)}-
           {Math.min(offset + EPISODES_PER_PAGE, totalCount)} de {totalCount}{" "}
           episódios
-          {activeTopic && ` em "${activeTopic}"`}
         </p>
       )}
 
@@ -160,30 +147,22 @@ export default async function EpisodesPage({ searchParams }: EpisodesPageProps) 
           )}
         </>
       ) : (
-        <EmptyState activeTopic={activeTopic} />
+        <EmptyState />
       )}
     </Container>
   );
 }
 
-function EmptyState({ activeTopic }: { activeTopic?: string }) {
+function EmptyState() {
   return (
     <section className="mt-12 rounded-lg border border-dashed p-8 text-center">
       <span className="text-4xl">🎙️</span>
-      <h2 className="mt-4 text-xl font-semibold">
-        {activeTopic
-          ? `Nenhum episódio em "${activeTopic}"`
-          : "Nenhum episódio ainda"}
-      </h2>
+      <h2 className="mt-4 text-xl font-semibold">Nenhum episódio ainda</h2>
       <p className="mt-2 text-muted-foreground">
-        {activeTopic
-          ? "Tente outro tópico ou veja todos os episódios."
-          : "Os episódios aparecerão aqui quando estiverem disponíveis."}
+        Os episódios aparecerão aqui quando estiverem disponíveis.
       </p>
       <Button asChild className="mt-6">
-        <Link href={activeTopic ? "/episodios" : "/"}>
-          {activeTopic ? "Ver todos os episódios" : "Voltar para Home"}
-        </Link>
+        <Link href="/">Voltar para Home</Link>
       </Button>
     </section>
   );

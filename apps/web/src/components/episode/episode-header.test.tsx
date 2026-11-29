@@ -88,23 +88,23 @@ describe("EpisodeHeader", () => {
     expect(screen.getByText("podcast")).toBeInTheDocument();
   });
 
-  it("renders topic badges as clickable links to filtered episode list", () => {
-    const episode = createMockEpisode({ topics: ["tech", "ai"] });
+  it("etiquetas de tema apontam para a página do tema", () => {
+    const episode = createMockEpisode({ topics: ["tech", "Inteligência Artificial"] });
     render(<EpisodeHeader episode={episode} />);
 
     const techLink = screen.getByRole("link", { name: "tech" });
-    const aiLink = screen.getByRole("link", { name: "ai" });
+    const aiLink = screen.getByRole("link", { name: "Inteligência Artificial" });
 
-    expect(techLink).toHaveAttribute("href", "/episodios?topic=tech");
-    expect(aiLink).toHaveAttribute("href", "/episodios?topic=ai");
+    expect(techLink).toHaveAttribute("href", "/temas/tech");
+    expect(aiLink).toHaveAttribute("href", "/temas/inteligencia-artificial");
   });
 
-  it("encodes special characters in topic link URLs", () => {
+  it("caracteres especiais saem do slug do tema", () => {
     const episode = createMockEpisode({ topics: ["C# & .NET"] });
     render(<EpisodeHeader episode={episode} />);
 
     const link = screen.getByRole("link", { name: "C# & .NET" });
-    expect(link).toHaveAttribute("href", "/episodios?topic=C%23%20%26%20.NET");
+    expect(link).toHaveAttribute("href", "/temas/c-net");
   });
 
   it("hides topics section when no topics", () => {

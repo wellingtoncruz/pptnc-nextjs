@@ -4,6 +4,7 @@ import { getFirestoreClient, COLLECTION_EPISODES, COLLECTION_TOPICS } from "./cl
 import { logger } from "@/lib/logger";
 import { withTimeout, FIRESTORE_READ_TIMEOUT_MS } from "./with-timeout";
 import { fetchYouTubeVisibilitySafe, type RealVisibility } from "@/lib/youtube/visibility";
+import { buildTopicIndex, topicSlug } from "@/lib/topic-slug";
 
 import type {
   Episode,
@@ -319,18 +320,6 @@ export async function getEpisodesByTopic(
 }
 
 /**
- * Gets count of full episodes with a specific topic
- * Uses cached data - no additional Firestore query
- *
- * @param topic - The topic slug to count
- * @returns Number of full episodes with the topic
- */
-export async function getEpisodesCountByTopic(topic: string): Promise<number> {
-  const allEpisodes = await getCachedAllEpisodes();
-  return allEpisodes.filter((ep) => ep.topics.includes(topic)).length;
-}
-
-/**
  * Internal function to fetch all topics from Firestore
  */
 async function fetchAllTopicsFromFirestore(): Promise<string[]> {
@@ -350,7 +339,7 @@ async function fetchAllTopicsFromFirestore(): Promise<string[]> {
         return doc.id || null;
       })
       .filter((name): name is string => name !== null)
-      .sort();
+      .sort((a, b) => a.localeCompare(b, "pt-BR"));
   } catch (error) {
     // Lança em vez de devolver lista vazia.
     logger.error("Failed to read topics from Firestore", {
@@ -378,6 +367,45 @@ const getCachedAllTopics = unstable_cache(
  */
 export async function getAllTopics(): Promise<string[]> {
   return getCachedAllTopics();
+}
+
+/** Tema com ao menos um episódio público (página `/temas/{slug}`). */
+export interface TopicWithEpisodes {
+  name: string;
+  slug: string;
+  /** Episódios públicos do tema */
+  count: number;
+  /** Data do episódio público mais recente do tema */
+  latestPublishedAt: Episode["publishedAt"];
+}
+
+/**
+ * Temas da coleção de temas que têm ao menos um episódio público, em ordem
+ * alfabética. Tema sem episódio fica de fora (sem página, sitemap nem chip).
+ * Dois temas com o mesmo slug lançam erro: a geração falha em vez de
+ * publicar uma página ambígua.
+ */
+export async function getTopicsWithEpisodes(): Promise<TopicWithEpisodes[]> {
+  // Em sequência: as duas leituras em paralelo criariam dois clientes do
+  // Firestore quando o singleton ainda não existe.
+  const episodes = await getCachedAllEpisodes();
+  const topics = await getCachedAllTopics();
+
+  const result: TopicWithEpisodes[] = [];
+  for (const name of topics) {
+    // A lista vem do mais novo para o mais antigo: o primeiro é o mais recente.
+    const withTopic = episodes.filter((ep) => ep.topics.includes(name));
+    if (withTopic.length === 0) continue;
+    result.push({
+      name,
+      slug: topicSlug(name),
+      count: withTopic.length,
+      latestPublishedAt: withTopic[0].publishedAt,
+    });
+  }
+
+  buildTopicIndex(result.map((topic) => topic.name));
+  return result;
 }
 
 /**

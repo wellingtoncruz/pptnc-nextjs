@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { MediaTabs } from "@/components/episode/media-tabs";
 import { formatDate, formatDuration } from "@/lib/formatters";
+import { topicSlug } from "@/lib/topic-slug";
 
 import type { Episode } from "@/types";
 
@@ -45,11 +46,11 @@ export function EpisodeHeader({
         )}
       </div>
 
-      {/* Topics - clickable links to filtered episode list */}
+      {/* Temas: cada etiqueta leva à página do tema */}
       {episode.topics.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {episode.topics.map((topic) => (
-            <Link key={topic} href={`/episodios?topic=${encodeURIComponent(topic)}`}>
+            <Link key={topic} href={`/temas/${topicSlug(topic)}`}>
               <Badge variant="secondary" className="cursor-pointer hover:bg-secondary/80">
                 {topic}
               </Badge>

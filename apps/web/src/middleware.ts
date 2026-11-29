@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { topicSlug } from "@/lib/topic-slug";
+
 /**
  * Middleware: HTTPS enforcement + Rate limiting
  *
@@ -52,6 +54,27 @@ function isRateLimitedPath(pathname: string): boolean {
   );
 }
 
+/**
+ * `/episodios?topic=Nome` (com ou sem `page`) → 301 para `/temas/{slug}`.
+ * Não consulta o banco: o slug sai do nome recebido. Nome que não é tema cai
+ * numa página que responde 404.
+ */
+function redirectLegacyTopicFilter(request: NextRequest): NextResponse | null {
+  const { pathname, searchParams } = request.nextUrl;
+  if (pathname !== "/episodios") return null;
+  const topic = searchParams.get("topic")?.trim();
+  if (!topic) return null;
+  const slug = topicSlug(topic);
+  if (!slug) return null;
+
+  // Mantém os demais parâmetros (utm_* etc.); `topic` e `page` não valem no destino.
+  const url = request.nextUrl.clone();
+  url.pathname = `/temas/${slug}`;
+  url.searchParams.delete("topic");
+  url.searchParams.delete("page");
+  return NextResponse.redirect(url, 301);
+}
+
 export async function middleware(request: NextRequest) {
   // Trust X-Forwarded-Proto from Cloud Run's reverse proxy.
   // Cloud Run terminates TLS and forwards requests as HTTP with this header.
@@ -68,6 +91,11 @@ export async function middleware(request: NextRequest) {
     url.protocol = "https:";
     url.port = "";
     return NextResponse.redirect(url, 308);
+  }
+
+  const topicRedirect = redirectLegacyTopicFilter(request);
+  if (topicRedirect) {
+    return topicRedirect;
   }
 
   // Rate limiting only applies to specific paths

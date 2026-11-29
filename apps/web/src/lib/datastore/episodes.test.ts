@@ -21,21 +21,21 @@ const mockBatchCommit = vi.fn().mockResolvedValue(undefined);
 // Mock the @google-cloud/firestore module
 vi.mock("@google-cloud/firestore", () => {
   class Firestore {
-    collection() {
+    collection(path?: string) {
       return {
         where: (...args: unknown[]) => {
           mockWhere(...args);
-          return this.collection();
+          return this.collection(path);
         },
         orderBy: (...args: unknown[]) => {
           mockOrderBy(...args);
-          return this.collection();
+          return this.collection(path);
         },
         select: (...args: unknown[]) => {
           mockSelect(...args);
-          return this.collection();
+          return this.collection(path);
         },
-        get: () => mockGet(),
+        get: () => mockGet(path),
         doc: (id: string) => ({ get: () => mockDocGet(id) }),
       };
     }
@@ -68,9 +68,9 @@ import {
   getEpisodeBySlugWithTranscript,
   getEpisodeByVideoId,
   getEpisodesByTopic,
-  getEpisodesCountByTopic,
   getAllTopics,
   getLatestEpisode,
+  getTopicsWithEpisodes,
   clearTopicsCache,
   getRelatedEpisodes,
 } from "./episodes";
@@ -390,41 +390,6 @@ describe("getEpisodesByTopic", () => {
   });
 });
 
-describe("getEpisodesCountByTopic", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    resetFirestoreClient();
-    clearTopicsCache();
-    // Default: no candidates (all docs are public in Firestore in the existing tests).
-    // The reconciler tests below override this with explicit scenarios.
-    mockVisibilitySafe.mockResolvedValue(new Map());
-  });
-
-  it("counts episodes with topic from cached data", async () => {
-    const docs = [
-      createMockDocument({ topics: ["javascript"] }),
-      createMockDocument({ topics: ["python"] }),
-      createMockDocument({ topics: ["javascript", "react"] }),
-    ];
-    mockGet.mockResolvedValue({ docs, empty: false });
-
-    const count = await getEpisodesCountByTopic("javascript");
-
-    expect(count).toBe(2);
-  });
-
-  it("returns 0 when no episodes match topic", async () => {
-    mockGet.mockResolvedValue({
-      docs: [createMockDocument({ topics: ["python"] })],
-      empty: false,
-    });
-
-    const count = await getEpisodesCountByTopic("nonexistent");
-
-    expect(count).toBe(0);
-  });
-});
-
 describe("getAllTopics", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -448,6 +413,25 @@ describe("getAllTopics", () => {
     const topics = await getAllTopics();
 
     expect(topics).toEqual(["Angular", "React", "Vue"]);
+  });
+
+  it("ordena pela regra do português", async () => {
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockTopicDocument("Computação Quântica"),
+        createMockTopicDocument("Computação de Borda"),
+        createMockTopicDocument("Educação"),
+        createMockTopicDocument("DevOps"),
+      ],
+      empty: false,
+    });
+
+    expect(await getAllTopics()).toEqual([
+      "Computação de Borda",
+      "Computação Quântica",
+      "DevOps",
+      "Educação",
+    ]);
   });
 
   it("falls back to document ID when name field is missing", async () => {
@@ -479,6 +463,82 @@ describe("getAllTopics", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("getTopicsWithEpisodes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetFirestoreClient();
+    mockVisibilitySafe.mockResolvedValue(new Map());
+  });
+
+  function mockCollections(topics: string[], episodes: ReturnType<typeof createMockDocument>[]) {
+    mockGet.mockImplementation((path?: string) =>
+      Promise.resolve(
+        path?.endsWith("/topics")
+          ? { docs: topics.map(createMockTopicDocument), empty: topics.length === 0 }
+          : { docs: episodes, empty: episodes.length === 0 }
+      )
+    );
+  }
+
+  it("devolve só temas com episódio público, com contagem, slug e data do mais recente", async () => {
+    mockCollections(
+      ["Inteligência Artificial", "Gestão", "Blockchain"],
+      [
+        createMockDocument({ topics: ["Inteligência Artificial"], publishedAt: "2026-03-01T10:00:00Z" }, "a"),
+        createMockDocument({ topics: ["Gestão", "Inteligência Artificial"], publishedAt: "2026-02-01T10:00:00Z" }, "b"),
+        createMockDocument({ topics: ["Gestão"], publishedAt: "2026-01-01T10:00:00Z" }, "c"),
+      ]
+    );
+
+    const topics = await getTopicsWithEpisodes();
+
+    expect(topics).toEqual([
+      {
+        name: "Gestão",
+        slug: "gestao",
+        count: 2,
+        latestPublishedAt: new Date("2026-02-01T10:00:00Z"),
+      },
+      {
+        name: "Inteligência Artificial",
+        slug: "inteligencia-artificial",
+        count: 2,
+        latestPublishedAt: new Date("2026-03-01T10:00:00Z"),
+      },
+    ]);
+  });
+
+  it("não conta episódio que não é público", async () => {
+    mockCollections(
+      ["Gestão", "Carreira"],
+      [
+        createMockDocument({ topics: ["Gestão"] }, "a"),
+        createMockDocument({ topics: ["Carreira"], youtubePrivacyStatus: "private" }, "b"),
+      ]
+    );
+    mockVisibilitySafe.mockResolvedValue(new Map([["b", "private-or-deleted"]]));
+
+    const topics = await getTopicsWithEpisodes();
+
+    expect(topics.map((t) => t.name)).toEqual(["Gestão"]);
+  });
+
+  it("lança erro nomeando os dois temas quando os slugs colidem", async () => {
+    mockCollections(
+      ["Gestão", "Gestao"],
+      [createMockDocument({ topics: ["Gestão", "Gestao"] }, "a")]
+    );
+
+    await expect(getTopicsWithEpisodes()).rejects.toThrow('"Gestao" e "Gestão"');
+  });
+
+  it("propaga a falha de leitura", async () => {
+    mockGet.mockRejectedValue(new Error("Connection failed"));
+
+    await expect(getTopicsWithEpisodes()).rejects.toThrow("Connection failed");
   });
 });
 

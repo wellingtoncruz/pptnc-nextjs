@@ -2,14 +2,55 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/datastore/episodes", () => ({
   getEpisodes: vi.fn(),
+  getTopicsWithEpisodes: vi.fn(),
 }));
 
 import sitemap from "./sitemap";
-import { getEpisodes } from "@/lib/datastore/episodes";
+import { getEpisodes, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
+
+import type { Episode } from "@/types";
 
 describe("sitemap", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue([]);
+  });
+
+  it("inclui uma página por tema com a data do episódio mais recente do tema", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { slug: "ep-1", publishedAt: new Date("2026-03-01") },
+    ] as unknown as Episode[]);
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue([
+      { name: "Gestão", slug: "gestao", count: 4, latestPublishedAt: new Date("2026-02-10") },
+      {
+        name: "Inteligência Artificial",
+        slug: "inteligencia-artificial",
+        count: 9,
+        latestPublishedAt: new Date("2026-03-01"),
+      },
+    ]);
+
+    const result = await sitemap();
+
+    const topicPages = result.filter((item) => item.url.includes("/temas/"));
+    expect(topicPages).toEqual([
+      expect.objectContaining({
+        url: "https://pptnaocompila.com.br/temas/gestao",
+        lastModified: new Date("2026-02-10"),
+      }),
+      expect.objectContaining({
+        url: "https://pptnaocompila.com.br/temas/inteligencia-artificial",
+        lastModified: new Date("2026-03-01"),
+      }),
+    ]);
+    expect(result).toHaveLength(5 + 2 + 1);
+  });
+
+  it("propaga a falha de leitura dos temas", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([]);
+    vi.mocked(getTopicsWithEpisodes).mockRejectedValue(new Error("topics down"));
+
+    await expect(sitemap()).rejects.toThrow("topics down");
   });
 
   it("generates sitemap with static pages when no episodes", async () => {
