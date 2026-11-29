@@ -9,7 +9,9 @@ import { fetchYouTubeVisibility, fetchYouTubeVisibilitySafe } from "./visibility
 const originalFetch = global.fetch;
 const originalEnv = process.env.YOUTUBE_API_KEY;
 
-function mockResponse(items: Array<{ id: string; status?: { privacyStatus: string } }>) {
+function mockResponse(
+  items: Array<{ id: string; status?: { privacyStatus: string; publishAt?: string } }>
+) {
   return {
     ok: true,
     status: 200,
@@ -50,9 +52,33 @@ describe("fetchYouTubeVisibility", () => {
 
     const result = await fetchYouTubeVisibility(["PUB", "UNL", "PRIV"]);
 
-    expect(result.get("PUB")).toBe("public");
-    expect(result.get("UNL")).toBe("unlisted");
-    expect(result.get("PRIV")).toBe("private-or-deleted");
+    expect(result.get("PUB")).toEqual({ visibility: "public" });
+    expect(result.get("UNL")).toEqual({ visibility: "unlisted" });
+    expect(result.get("PRIV")).toEqual({ visibility: "private-or-deleted" });
+  });
+
+  it("devolve a data de agendamento (status.publishAt) de vídeo público ou não listado", async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      mockResponse([
+        { id: "MEMBROS", status: { privacyStatus: "public", publishAt: "2026-12-01T21:00:00Z" } },
+        { id: "UNL", status: { privacyStatus: "unlisted", publishAt: "2026-12-02T10:00:00Z" } },
+        { id: "PUB", status: { privacyStatus: "public" } },
+        { id: "RUIM", status: { privacyStatus: "public", publishAt: "não é data" } },
+      ])
+    ) as unknown as typeof fetch;
+
+    const result = await fetchYouTubeVisibility(["MEMBROS", "UNL", "PUB", "RUIM"]);
+
+    expect(result.get("MEMBROS")).toEqual({
+      visibility: "public",
+      publishAt: new Date("2026-12-01T21:00:00Z"),
+    });
+    expect(result.get("UNL")).toEqual({
+      visibility: "unlisted",
+      publishAt: new Date("2026-12-02T10:00:00Z"),
+    });
+    expect(result.get("PUB")).toEqual({ visibility: "public" });
+    expect(result.get("RUIM")).toEqual({ visibility: "public" });
   });
 
   it("batches more than 50 IDs into multiple calls", async () => {
@@ -67,7 +93,7 @@ describe("fetchYouTubeVisibility", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(3); // 50 + 50 + 20
     expect(result.size).toBe(120);
-    expect([...result.values()].every((v) => v === "public")).toBe(true);
+    expect([...result.values()].every((v) => v.visibility === "public")).toBe(true);
   });
 
   it("includes the API key in the URL", async () => {
@@ -131,6 +157,6 @@ describe("fetchYouTubeVisibilitySafe", () => {
 
     const result = await fetchYouTubeVisibilitySafe(["X"]);
 
-    expect(result.get("X")).toBe("public");
+    expect(result.get("X")).toEqual({ visibility: "public" });
   });
 });

@@ -54,6 +54,7 @@ const createMockEpisode = (overrides?: Partial<Episode>): Episode => ({
   title: "Test Episode Title",
   description: "This is a test description for the episode.",
   publishedAt: new Date("2026-01-15T10:00:00Z"),
+  displayDate: new Date("2026-01-15T10:00:00Z"),
   duration: 3700,
   youtubeId: "abc123",
   thumbnailUrl: "https://example.com/thumb.jpg",

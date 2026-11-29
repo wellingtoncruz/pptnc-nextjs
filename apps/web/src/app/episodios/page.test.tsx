@@ -53,6 +53,7 @@ const createMockEpisode = (id: string, title: string) => ({
   title,
   description: "Test description",
   publishedAt: new Date("2026-01-12T12:00:00Z"),
+  displayDate: new Date("2026-01-12T12:00:00Z"),
   duration: 3600,
   youtubeId: id,
   thumbnails: {

@@ -11,6 +11,7 @@ const createMockEpisode = (overrides?: Partial<Episode>): Episode => ({
   title: "Test Episode Title",
   description: "This is a test description for the episode.",
   publishedAt: new Date("2026-01-15T10:00:00Z"),
+  displayDate: new Date("2026-01-15T10:00:00Z"),
   duration: 3700, // 1h 1min 40s
   youtubeId: "abc123",
   thumbnailUrl: "https://example.com/thumb.jpg",
@@ -60,6 +61,20 @@ describe("EpisodeHeader", () => {
     // formatDate returns localized date - check for presence of date components
     // Format may vary by locale: "15 jan 2026", "15 de jan. de 2026", etc.
     expect(screen.getByText(/15.*jan.*2026/i)).toBeInTheDocument();
+  });
+
+  it("33.31: mostra a data exibida (agendamento), não a de publicação", () => {
+    const episode = createMockEpisode({
+      publishedAt: new Date("2026-11-20T12:00:00Z"),
+      displayDate: new Date("2026-12-02T10:00:00Z"),
+      scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+    });
+    render(<EpisodeHeader episode={episode} />);
+
+    const time = screen.getByText(/2.*dez.*2026/i);
+    expect(time.tagName).toBe("TIME");
+    expect(time).toHaveAttribute("datetime", "2026-12-02T10:00:00.000Z");
+    expect(screen.queryByText(/20.*nov.*2026/i)).not.toBeInTheDocument();
   });
 
   it("renders duration when greater than 0", () => {

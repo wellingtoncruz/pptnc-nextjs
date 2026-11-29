@@ -11,6 +11,7 @@ const createMockEpisode = (overrides?: Partial<Episode>): Episode => ({
   title: "Test Episode Title",
   description: "This is a test description for the episode.",
   publishedAt: new Date("2026-01-15T10:00:00Z"),
+  displayDate: new Date("2026-01-15T10:00:00Z"),
   duration: 3700, // 1h 1min 40s
   youtubeId: "abc123",
   thumbnailUrl: "https://example.com/thumb.jpg",
@@ -92,6 +93,23 @@ describe("EpisodeJsonLd", () => {
     const jsonLd = JSON.parse(script?.textContent || "{}");
 
     expect(jsonLd.datePublished).toBe("2026-01-15T10:00:00.000Z");
+  });
+
+  it("33.31: datePublished e uploadDate usam publishedAt, não displayDate", () => {
+    const episode = createMockEpisode({
+      publishedAt: new Date("2026-11-20T12:00:00Z"),
+      displayDate: new Date("2026-12-02T10:00:00Z"),
+      scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+    });
+    const { container } = render(
+      <EpisodeJsonLd episode={episode} baseUrl={baseUrl} />
+    );
+
+    const script = container.querySelector('script[type="application/ld+json"]');
+    const jsonLd = JSON.parse(script?.textContent || "{}");
+
+    expect(jsonLd.datePublished).toBe("2026-11-20T12:00:00.000Z");
+    expect(jsonLd.associatedMedia.uploadDate).toBe("2026-11-20T12:00:00.000Z");
   });
 
   it("includes duration in ISO 8601 format from contentDetails", () => {

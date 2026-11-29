@@ -11,6 +11,7 @@ const mockEpisode: Episode = {
   title: "Test Episode Title",
   description: "This is a test episode description for testing purposes.",
   publishedAt: new Date("2026-01-10T12:00:00Z"), // Use noon to avoid timezone issues
+  displayDate: new Date("2026-01-10T12:00:00Z"),
   duration: 5400, // 1h 30min
   youtubeId: "abc123",
   thumbnailUrl: "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
@@ -98,6 +99,22 @@ describe("EpisodeCard", () => {
       expect(screen.getByText("topic3")).toBeInTheDocument();
       expect(screen.queryByText("topic4")).not.toBeInTheDocument();
       expect(screen.queryByText("topic5")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("33.31: data exibida", () => {
+    const agendado = {
+      ...mockEpisode,
+      publishedAt: new Date("2026-11-20T12:00:00Z"),
+      displayDate: new Date("2026-12-02T12:00:00Z"),
+      scheduledPublishAt: new Date("2026-12-02T12:00:00Z"),
+    };
+
+    it.each(["featured", "compact"] as const)("variante %s mostra displayDate", (variant) => {
+      render(<EpisodeCard episode={agendado} variant={variant} />);
+
+      expect(screen.getByText(/dez.*2026/i)).toBeInTheDocument();
+      expect(screen.queryByText(/nov.*2026/i)).not.toBeInTheDocument();
     });
   });
 

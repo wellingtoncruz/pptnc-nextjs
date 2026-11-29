@@ -3,6 +3,8 @@ import type { MetadataRoute } from "next";
 import { getEpisodes, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
+import type { Episode } from "@/types";
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
@@ -13,9 +15,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     "sitemap"
   );
 
-  // For dynamic pages (home, episodes list), use the most recent episode date
+  // For dynamic pages (home, episodes list), use the most recent publication
+  // date. A lista vem ordenada pela data mostrada (33.31), então procura a maior.
   const latestEpisodeDate =
-    episodes.length > 0 ? episodes[0].publishedAt : new Date("2026-01-01");
+    episodes.length > 0 ? latestPublishedAt(episodes) : new Date("2026-01-01");
 
   // Static pages
   const staticPages: MetadataRoute.Sitemap = [
@@ -68,4 +71,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }));
 
   return [...staticPages, ...topicPages, ...episodePages];
+}
+
+function publishedTime(episode: Episode): number {
+  const time = new Date(episode.publishedAt).getTime();
+  return isNaN(time) ? -Infinity : time;
+}
+
+function latestPublishedAt(episodes: Episode[]): Episode["publishedAt"] {
+  return episodes.reduce((a, b) => (publishedTime(b) > publishedTime(a) ? b : a)).publishedAt;
 }

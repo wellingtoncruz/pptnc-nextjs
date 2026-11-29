@@ -155,6 +155,48 @@ describe("sitemap", () => {
     expect(episodePage?.lastModified).toEqual(publishDate);
   });
 
+  it("33.31: lastModified usa publishedAt, não displayDate", async () => {
+    const publishDate = new Date("2026-11-20T12:00:00Z");
+    vi.mocked(getEpisodes).mockResolvedValue([
+      {
+        slug: "agendado",
+        publishedAt: publishDate,
+        displayDate: new Date("2026-12-02T10:00:00Z"),
+        scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+      },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+
+    const episodePage = result.find((item) => item.url?.includes("/episodios/agendado"));
+    const homePage = result.find((item) => item.url?.endsWith("pptnaocompila.com.br"));
+    expect(episodePage?.lastModified).toEqual(publishDate);
+    expect(homePage?.lastModified).toEqual(publishDate);
+  });
+
+  it("33.31: home, /episodios e /midiakit usam a maior publicação da lista", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      {
+        slug: "agendado",
+        publishedAt: new Date("2026-11-20T12:00:00Z"),
+        displayDate: new Date("2026-12-02T10:00:00Z"),
+        scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+      },
+      {
+        slug: "publicado",
+        publishedAt: new Date("2026-11-25T10:00:30Z"),
+        displayDate: new Date("2026-11-25T10:00:30Z"),
+      },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+
+    const esperado = new Date("2026-11-25T10:00:30Z");
+    expect(result.find((i) => i.url?.endsWith("pptnaocompila.com.br"))?.lastModified).toEqual(esperado);
+    expect(result.find((i) => i.url?.endsWith("/episodios"))?.lastModified).toEqual(esperado);
+    expect(result.find((i) => i.url?.includes("/midiakit"))?.lastModified).toEqual(esperado);
+  });
+
   it("uses latest episode date for dynamic static pages", async () => {
     const latestDate = new Date("2026-03-15T10:00:00Z");
     vi.mocked(getEpisodes).mockResolvedValue([

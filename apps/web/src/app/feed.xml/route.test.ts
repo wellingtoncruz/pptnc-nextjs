@@ -14,6 +14,7 @@ function makeEpisode(overrides: Record<string, unknown> = {}) {
     title: "Episódio Teste",
     description: "Descrição do episódio",
     publishedAt: new Date("2026-02-15T10:00:00Z"),
+    displayDate: new Date("2026-02-15T10:00:00Z"),
     duration: 3661,
     youtubeId: "abc123",
     thumbnails: {
@@ -113,6 +114,46 @@ describe("RSS feed", () => {
     const body = await response.text();
 
     expect(body).toContain("<lastBuildDate>Sun, 01 Mar 2026 12:00:00 GMT</lastBuildDate>");
+  });
+
+  it("33.31: pubDate e lastBuildDate usam publishedAt, não displayDate", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      makeEpisode({
+        slug: "agendado",
+        publishedAt: new Date("2026-11-20T12:00:00Z"),
+        displayDate: new Date("2026-12-02T10:00:00Z"),
+        scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+      }),
+    ] as unknown as Awaited<ReturnType<typeof getEpisodes>>);
+
+    const response = await GET();
+    const body = await response.text();
+
+    expect(body).toContain("<pubDate>Fri, 20 Nov 2026 12:00:00 GMT</pubDate>");
+    expect(body).toContain("<lastBuildDate>Fri, 20 Nov 2026 12:00:00 GMT</lastBuildDate>");
+    expect(body).not.toContain("02 Dec 2026");
+  });
+
+  it("33.31: lastBuildDate é a maior publicação e os itens saem por publicação", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      makeEpisode({
+        slug: "agendado",
+        publishedAt: new Date("2026-11-20T12:00:00Z"),
+        displayDate: new Date("2026-12-02T10:00:00Z"),
+        scheduledPublishAt: new Date("2026-12-02T10:00:00Z"),
+      }),
+      makeEpisode({
+        slug: "publicado",
+        publishedAt: new Date("2026-11-25T10:00:30Z"),
+        displayDate: new Date("2026-11-25T10:00:30Z"),
+      }),
+    ] as unknown as Awaited<ReturnType<typeof getEpisodes>>);
+
+    const response = await GET();
+    const body = await response.text();
+
+    expect(body).toContain("<lastBuildDate>Wed, 25 Nov 2026 10:00:30 GMT</lastBuildDate>");
+    expect(body.indexOf("/episodios/publicado")).toBeLessThan(body.indexOf("/episodios/agendado"));
   });
 
   it("returns empty channel when no episodes", async () => {

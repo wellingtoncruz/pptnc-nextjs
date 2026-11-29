@@ -3,7 +3,11 @@ import { FieldValue } from "@google-cloud/firestore";
 import { getFirestoreClient, COLLECTION_EPISODES, COLLECTION_TOPICS } from "./client";
 import { logger } from "@/lib/logger";
 import { withTimeout, FIRESTORE_READ_TIMEOUT_MS } from "./with-timeout";
-import { fetchYouTubeVisibilitySafe, type RealVisibility } from "@/lib/youtube/visibility";
+import {
+  fetchYouTubeVisibilitySafe,
+  type RealVisibility,
+  type YouTubeVisibility,
+} from "@/lib/youtube/visibility";
 import { buildTopicIndex, topicSlug } from "@/lib/topic-slug";
 
 import type {
@@ -36,8 +40,11 @@ const CACHE_REVALIDATE = 3600;
  */
 // Fields needed for episode listing (excludes large transcript fields).
 // `youtubePrivacyStatus` is required for the visibility reconciliation step.
+// `effectivePublishedAt` e `scheduledPublishAt` formam as datas (story 33.31).
 const EPISODE_LIST_FIELDS = [
   "publishedAt",
+  "effectivePublishedAt",
+  "scheduledPublishAt",
   "slug",
   "title",
   "description",
@@ -97,7 +104,9 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
     if (process.env.NEXT_PHASE === "phase-production-build") {
       const visible = docs.filter((doc) => doc.data().youtubePrivacyStatus === "public");
       assertHasPublicEpisodes(visible.length, docs.length);
-      return visible.map((doc) => mapDocumentToEpisode(doc.id, doc.data(), db, false));
+      return sortByDisplayDate(
+        visible.map((doc) => mapDocumentToEpisode(doc.id, doc.data(), db, false))
+      );
     }
 
     // Reconcile visibility with YouTube for any doc not already public in Firestore.
@@ -109,7 +118,10 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
       if (ps !== "public") candidateIds.push(doc.id);
     }
 
-    let realVisibility = new Map<string, RealVisibility>();
+    let realVisibility = new Map<string, YouTubeVisibility>();
+    // Story 33.31: agendamento gravado nesta leitura, aplicado também ao
+    // episódio devolvido agora (o `doc.data()` é anterior à gravação).
+    const scheduledNow = new Map<string, Date>();
     let promoted = 0;
     let demoted = 0;
     if (candidateIds.length > 0) {
@@ -124,12 +136,20 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
           const real = realVisibility.get(doc.id);
           if (!real) continue;
           const current = doc.data().youtubePrivacyStatus;
-          const next = visibilityToFirestoreValue(real);
+          const next = visibilityToFirestoreValue(real.visibility);
           if (current === next) continue;
-          writer.update(doc.ref, {
+          const fields: Record<string, unknown> = {
             youtubePrivacyStatus: next,
             visibilityUpdatedAt: FieldValue.serverTimestamp(),
-          });
+          };
+          // Story 33.31: ao marcar `public`, grava a data de agendamento que a
+          // API informa (vídeo aberto para membros e agendado), na mesma
+          // gravação da visibilidade. Sem agendamento, não grava o campo.
+          if (next === "public" && real.publishAt) {
+            fields.scheduledPublishAt = real.publishAt;
+            scheduledNow.set(doc.id, real.publishAt);
+          }
+          writer.update(doc.ref, fields);
           writes++;
           if (next === "public") promoted++;
           else demoted++;
@@ -163,11 +183,17 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
     //   so realVisibility is empty for them) are hidden — conservative fallback.
     const visible = docs.filter((doc) => {
       if (doc.data().youtubePrivacyStatus === "public") return true;
-      return realVisibility.get(doc.id) === "public";
+      return realVisibility.get(doc.id)?.visibility === "public";
     });
 
     assertHasPublicEpisodes(visible.length, docs.length);
-    return visible.map((doc) => mapDocumentToEpisode(doc.id, doc.data(), db, false));
+    return sortByDisplayDate(
+      visible.map((doc) => {
+        const scheduled = scheduledNow.get(doc.id);
+        const data = scheduled ? { ...doc.data(), scheduledPublishAt: scheduled } : doc.data();
+        return mapDocumentToEpisode(doc.id, data, db, false);
+      })
+    );
   } catch (error) {
     logger.error("Failed to load public episodes from Firestore", {
       service: "episodes",
@@ -175,6 +201,31 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
     });
     throw error;
   }
+}
+
+/**
+ * Story 33.31: listas ordenadas pela data mostrada (`displayDate`), da mais
+ * nova para a mais antiga. A consulta continua em `publishedAt`; a ordenação
+ * final é feita aqui. `sort` é estável: empates mantêm a ordem da consulta.
+ */
+function sortByDisplayDate(episodes: Episode[]): Episode[] {
+  return episodes.sort((a, b) => compareTimeDesc(a.displayDate, b.displayDate));
+}
+
+/**
+ * Depois do `unstable_cache`, as datas chegam como texto. Data inválida vale
+ * como a menor de todas nas comparações.
+ */
+function toTime(value: Date | string): number {
+  const time = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return isNaN(time) ? -Infinity : time;
+}
+
+/** Comparador da mais nova para a mais antiga (inválidas por último). */
+function compareTimeDesc(a: Date | string, b: Date | string): number {
+  const ta = toTime(a);
+  const tb = toTime(b);
+  return ta === tb ? 0 : ta > tb ? -1 : 1;
 }
 
 function assertHasPublicEpisodes(publicCount: number, totalDocs: number): void {
@@ -377,7 +428,7 @@ export interface TopicWithEpisodes {
   slug: string;
   /** Episódios públicos do tema */
   count: number;
-  /** Data do episódio público mais recente do tema */
+  /** Maior data de publicação entre os episódios públicos do tema (sitemap) */
   latestPublishedAt: Episode["publishedAt"];
 }
 
@@ -395,14 +446,18 @@ export async function getTopicsWithEpisodes(): Promise<TopicWithEpisodes[]> {
 
   const result: TopicWithEpisodes[] = [];
   for (const name of topics) {
-    // A lista vem do mais novo para o mais antigo: o primeiro é o mais recente.
     const withTopic = episodes.filter((ep) => ep.topics.includes(name));
     if (withTopic.length === 0) continue;
+    // A lista é ordenada pela data mostrada (33.31); a do sitemap é a de
+    // publicação, então procura a maior delas.
+    const latest = withTopic.reduce((a, b) =>
+      toTime(b.publishedAt) > toTime(a.publishedAt) ? b : a
+    );
     result.push({
       name,
       slug: topicSlug(name),
       count: withTopic.length,
-      latestPublishedAt: withTopic[0].publishedAt,
+      latestPublishedAt: latest.publishedAt,
     });
   }
 
@@ -546,15 +601,8 @@ async function getRelatedByTopics(
     if (b.sharedTopics !== a.sharedTopics) {
       return b.sharedTopics - a.sharedTopics;
     }
-    const dateA =
-      a.episode.publishedAt instanceof Date
-        ? a.episode.publishedAt.getTime()
-        : new Date(a.episode.publishedAt).getTime();
-    const dateB =
-      b.episode.publishedAt instanceof Date
-        ? b.episode.publishedAt.getTime()
-        : new Date(b.episode.publishedAt).getTime();
-    return dateB - dateA;
+    // Mesmo critério das listas: a data mostrada (story 33.31).
+    return compareTimeDesc(a.episode.displayDate, b.episode.displayDate);
   });
 
   const related = scored
@@ -611,21 +659,19 @@ function mapDocumentToEpisode(
 
   const id = docId;
 
-  // Handle date conversion - Firestore may return Timestamp, Date, string, or number
-  let publishedAt: Date;
-  const pubDate = entity.publishedAt;
-  if (pubDate && typeof pubDate === "object" && "toDate" in pubDate) {
-    // Firestore Timestamp
-    publishedAt = (pubDate as { toDate: () => Date }).toDate();
-  } else if (pubDate instanceof Date) {
-    publishedAt = pubDate;
-  } else if (typeof pubDate === "string") {
-    publishedAt = new Date(pubDate);
-  } else if (typeof pubDate === "number") {
-    publishedAt = new Date(pubDate);
-  } else {
-    publishedAt = new Date();
-  }
+  // Story 33.31: data de publicação = `effectivePublishedAt` (Sync da IAra),
+  // senão `publishedAt`. Data mostrada = a maior entre ela e o agendamento.
+  const publishedAt =
+    toDateOrUndefined(entity.effectivePublishedAt) ??
+    toDateOrUndefined(entity.publishedAt, { keepInvalid: true }) ??
+    new Date();
+  const scheduledPublishAt = toDateOrUndefined(entity.scheduledPublishAt);
+  // Publicação inválida com agendamento válido: mostra o agendamento.
+  const displayDate =
+    scheduledPublishAt &&
+    (isNaN(publishedAt.getTime()) || scheduledPublishAt.getTime() > publishedAt.getTime())
+      ? scheduledPublishAt
+      : publishedAt;
 
   const youtubeId = docId;
 
@@ -697,6 +743,8 @@ function mapDocumentToEpisode(
     title: entity.title || "",
     description: entity.description || "",
     publishedAt,
+    displayDate,
+    ...(scheduledPublishAt ? { scheduledPublishAt } : {}),
     duration: entity.duration || 0,
     youtubeId,
     thumbnails,
@@ -715,4 +763,27 @@ function mapDocumentToEpisode(
     guests,
     topics,
   };
+}
+
+/**
+ * Converts a Firestore date field (Timestamp, Date, ISO string or epoch
+ * number) to a Date. Missing values return undefined; invalid ones too,
+ * unless `keepInvalid`.
+ */
+function toDateOrUndefined(
+  value: unknown,
+  { keepInvalid = false }: { keepInvalid?: boolean } = {}
+): Date | undefined {
+  let date: Date | undefined;
+  if (value && typeof value === "object" && "toDate" in value) {
+    date = (value as { toDate: () => Date }).toDate();
+  } else if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === "string" || typeof value === "number") {
+    date = new Date(value);
+  }
+  if (!date) return undefined;
+  // `publishedAt` inválido continua virando data inválida ("Data não
+  // disponível"), como antes da 33.31.
+  return keepInvalid || !isNaN(date.getTime()) ? date : undefined;
 }

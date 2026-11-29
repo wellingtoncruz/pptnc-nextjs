@@ -54,6 +54,12 @@ vi.mock("@google-cloud/firestore", () => {
   return { Firestore, FieldValue };
 });
 
+// Logger espionado: a falha na gravação só registra log (33.31).
+const { mockLogger } = vi.hoisted(() => ({
+  mockLogger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+vi.mock("@/lib/logger", () => ({ logger: mockLogger }));
+
 // Mock the YouTube visibility helper — tests control responses per case.
 const mockVisibilitySafe = vi.fn();
 vi.mock("@/lib/youtube/visibility", () => ({
@@ -511,6 +517,41 @@ describe("getTopicsWithEpisodes", () => {
     ]);
   });
 
+  it("33.31: data do tema é a maior data de publicação, não a data exibida", async () => {
+    mockCollections(
+      ["Gestão"],
+      [
+        createMockDocument(
+          {
+            topics: ["Gestão"],
+            publishedAt: "2026-11-20T12:00:00Z",
+            scheduledPublishAt: { toDate: () => new Date("2026-12-02T10:00:00Z") },
+          },
+          "agendado"
+        ),
+        createMockDocument({ topics: ["Gestão"], publishedAt: "2026-11-25T10:00:30Z" }, "publicado"),
+      ]
+    );
+
+    const [topic] = await getTopicsWithEpisodes();
+
+    expect(topic.latestPublishedAt).toEqual(new Date("2026-11-25T10:00:30Z"));
+  });
+
+  it("33.31: data inválida não vence na data do tema", async () => {
+    mockCollections(
+      ["Gestão"],
+      [
+        createMockDocument({ topics: ["Gestão"], publishedAt: "não é data" }, "invalido"),
+        createMockDocument({ topics: ["Gestão"], publishedAt: "2026-11-25T10:00:30Z" }, "publicado"),
+      ]
+    );
+
+    const [topic] = await getTopicsWithEpisodes();
+
+    expect(topic.latestPublishedAt).toEqual(new Date("2026-11-25T10:00:30Z"));
+  });
+
   it("não conta episódio que não é público", async () => {
     mockCollections(
       ["Gestão", "Carreira"],
@@ -519,7 +560,7 @@ describe("getTopicsWithEpisodes", () => {
         createMockDocument({ topics: ["Carreira"], youtubePrivacyStatus: "private" }, "b"),
       ]
     );
-    mockVisibilitySafe.mockResolvedValue(new Map([["b", "private-or-deleted"]]));
+    mockVisibilitySafe.mockResolvedValue(new Map([["b", { visibility: "private-or-deleted" }]]));
 
     const topics = await getTopicsWithEpisodes();
 
@@ -719,6 +760,172 @@ describe("Date handling", () => {
 
     expect(episodes[0].publishedAt.getTime()).toBeGreaterThanOrEqual(before);
     expect(episodes[0].publishedAt.getTime()).toBeLessThanOrEqual(after);
+  });
+});
+
+describe("Datas de publicação e de exibição (story 33.31)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetFirestoreClient();
+    clearTopicsCache();
+    mockVisibilitySafe.mockResolvedValue(new Map());
+  });
+
+  const ts = (iso: string) => ({ toDate: () => new Date(iso) });
+
+  it("pede effectivePublishedAt e scheduledPublishAt na lista", async () => {
+    mockGet.mockResolvedValue({ docs: [createMockDocument()], empty: false });
+
+    await getEpisodes();
+
+    const fields = mockSelect.mock.calls[0];
+    expect(fields).toContain("publishedAt");
+    expect(fields).toContain("effectivePublishedAt");
+    expect(fields).toContain("scheduledPublishAt");
+  });
+
+  it("janela de membros: publicação = envio; exibição = agendamento", async () => {
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({
+          publishedAt: "2026-11-30T12:00:00Z",
+          effectivePublishedAt: ts("2026-11-30T12:00:00Z"),
+          scheduledPublishAt: ts("2026-12-02T10:00:00Z"),
+        }),
+      ],
+      empty: false,
+    });
+
+    const [ep] = await getEpisodes();
+
+    expect(ep.publishedAt).toEqual(new Date("2026-11-30T12:00:00Z"));
+    expect(ep.scheduledPublishAt).toEqual(new Date("2026-12-02T10:00:00Z"));
+    expect(ep.displayDate).toEqual(new Date("2026-12-02T10:00:00Z"));
+  });
+
+  it("depois do Sync: instante real maior que o agendamento é o exibido", async () => {
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({
+          publishedAt: "2026-11-30T12:00:00Z",
+          effectivePublishedAt: ts("2026-12-02T10:00:27Z"),
+          scheduledPublishAt: ts("2026-12-02T10:00:00Z"),
+        }),
+      ],
+      empty: false,
+    });
+
+    const [ep] = await getEpisodes();
+
+    expect(ep.publishedAt).toEqual(new Date("2026-12-02T10:00:27Z"));
+    expect(ep.displayDate).toEqual(new Date("2026-12-02T10:00:27Z"));
+  });
+
+  it("episódio antigo sem agendamento: exibe a data de publicação", async () => {
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({
+          publishedAt: "2026-10-01T12:00:00Z",
+          effectivePublishedAt: ts("2026-10-08T10:00:05Z"),
+        }),
+      ],
+      empty: false,
+    });
+
+    const [ep] = await getEpisodes();
+
+    expect(ep.publishedAt).toEqual(new Date("2026-10-08T10:00:05Z"));
+    expect(ep.displayDate).toEqual(new Date("2026-10-08T10:00:05Z"));
+    expect(ep).not.toHaveProperty("scheduledPublishAt");
+  });
+
+  it("sem effectivePublishedAt: usa publishedAt", async () => {
+    mockGet.mockResolvedValue({
+      docs: [createMockDocument({ publishedAt: "2022-06-15T10:30:00Z" })],
+      empty: false,
+    });
+
+    const [ep] = await getEpisodes();
+
+    expect(ep.publishedAt).toEqual(new Date("2022-06-15T10:30:00Z"));
+    expect(ep.displayDate).toEqual(new Date("2022-06-15T10:30:00Z"));
+  });
+
+  it("ordena a lista pela data exibida, da mais nova para a mais antiga", async () => {
+    // A consulta devolve por publishedAt (envio); o agendado vem depois.
+    const enviadoAntes = createMockDocument(
+      {
+        publishedAt: "2026-11-20T12:00:00Z",
+        scheduledPublishAt: ts("2026-12-02T10:00:00Z"),
+      },
+      "agendado"
+    );
+    const publicadoOntem = createMockDocument(
+      { publishedAt: "2026-11-25T10:00:30Z" },
+      "publicado"
+    );
+    mockGet.mockResolvedValue({ docs: [publicadoOntem, enviadoAntes], empty: false });
+
+    const episodes = await getEpisodes();
+
+    expect(episodes.map((e) => e.id)).toEqual(["agendado", "publicado"]);
+  });
+
+  it("data inválida vai para o fim da lista sem quebrar a ordenação", async () => {
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({ publishedAt: "2026-11-01T10:00:00Z" }, "antigo"),
+        createMockDocument({ publishedAt: "não é data" }, "invalido"),
+        createMockDocument({ publishedAt: "2026-11-25T10:00:00Z" }, "novo"),
+      ],
+      empty: false,
+    });
+
+    const episodes = await getEpisodes();
+
+    expect(episodes.map((e) => e.id)).toEqual(["novo", "antigo", "invalido"]);
+  });
+
+  it("publicação inválida com agendamento válido: mostra o agendamento", async () => {
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({
+          publishedAt: "não é data",
+          scheduledPublishAt: ts("2026-12-02T10:00:00Z"),
+        }),
+      ],
+      empty: false,
+    });
+
+    const [ep] = await getEpisodes();
+
+    expect(isNaN(ep.publishedAt.getTime())).toBe(true);
+    expect(ep.displayDate).toEqual(new Date("2026-12-02T10:00:00Z"));
+  });
+
+  it("no build também ordena pela data exibida", async () => {
+    const originalPhase = process.env.NEXT_PHASE;
+    process.env.NEXT_PHASE = "phase-production-build";
+    try {
+      mockGet.mockResolvedValue({
+        docs: [
+          createMockDocument({ publishedAt: "2026-11-25T10:00:30Z" }, "publicado"),
+          createMockDocument(
+            { publishedAt: "2026-11-20T12:00:00Z", scheduledPublishAt: ts("2026-12-02T10:00:00Z") },
+            "agendado"
+          ),
+        ],
+        empty: false,
+      });
+
+      const episodes = await getEpisodes();
+
+      expect(mockVisibilitySafe).not.toHaveBeenCalled();
+      expect(episodes.map((e) => e.id)).toEqual(["agendado", "publicado"]);
+    } finally {
+      if (originalPhase === undefined) delete process.env.NEXT_PHASE;
+      else process.env.NEXT_PHASE = originalPhase;
+    }
   });
 });
 
@@ -937,6 +1144,28 @@ describe("getRelatedEpisodes", () => {
     expect(related[1].id).toBe("older");
   });
 
+  it("33.31: no empate de temas, desempata pela data mostrada, não pela publicação", async () => {
+    const docs = [
+      createMockDocument({ topics: ["tech"], publishedAt: "2026-11-01T00:00:00Z" }, "current"),
+      createMockDocument({ topics: ["tech"], publishedAt: "2026-11-25T10:00:30Z" }, "publicado"),
+      createMockDocument(
+        {
+          topics: ["tech"],
+          publishedAt: "2026-11-20T12:00:00Z",
+          scheduledPublishAt: { toDate: () => new Date("2026-12-02T10:00:00Z") },
+        },
+        "agendado"
+      ),
+    ];
+    mockGet.mockResolvedValue({ docs, empty: false });
+
+    const episodes = await getEpisodes();
+    const currentEpisode = episodes.find((e) => e.id === "current")!;
+    const related = await getRelatedEpisodes(currentEpisode, 2);
+
+    expect(related.map((e) => e.id)).toEqual(["agendado", "publicado"]);
+  });
+
   it("respects limit parameter", async () => {
     const docs = [
       createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
@@ -1030,7 +1259,7 @@ describe("getEpisodes — visibility reconciliation", () => {
       createMockDocument({ youtubePrivacyStatus: "private" }, "scheduled"),
     ];
     mockGet.mockResolvedValue({ docs, empty: false });
-    mockVisibilitySafe.mockResolvedValue(new Map([["scheduled", "private-or-deleted"]]));
+    mockVisibilitySafe.mockResolvedValue(new Map([["scheduled", { visibility: "private-or-deleted" }]]));
 
     const episodes = await getEpisodes();
 
@@ -1043,7 +1272,7 @@ describe("getEpisodes — visibility reconciliation", () => {
       createMockDocument({ youtubePrivacyStatus: "unlisted" }, "stale"),
     ];
     mockGet.mockResolvedValue({ docs, empty: false });
-    mockVisibilitySafe.mockResolvedValue(new Map([["stale", "public"]]));
+    mockVisibilitySafe.mockResolvedValue(new Map([["stale", { visibility: "public" }]]));
 
     const episodes = await getEpisodes();
 
@@ -1064,7 +1293,7 @@ describe("getEpisodes — visibility reconciliation", () => {
       createMockDocument({ youtubePrivacyStatus: "unlisted" }, "unl"),
     ];
     mockGet.mockResolvedValue({ docs, empty: false });
-    mockVisibilitySafe.mockResolvedValue(new Map([["unl", "unlisted"]]));
+    mockVisibilitySafe.mockResolvedValue(new Map([["unl", { visibility: "unlisted" }]]));
 
     const episodes = await getEpisodes();
 
@@ -1076,7 +1305,7 @@ describe("getEpisodes — visibility reconciliation", () => {
       createMockDocument({ youtubePrivacyStatus: "unlisted" }, "unl"),
     ];
     mockGet.mockResolvedValue({ docs, empty: false });
-    mockVisibilitySafe.mockResolvedValue(new Map([["unl", "unlisted"]]));
+    mockVisibilitySafe.mockResolvedValue(new Map([["unl", { visibility: "unlisted" }]]));
 
     await expect(getEpisodes()).rejects.toThrow(/Nenhum episódio público/);
   });
@@ -1099,12 +1328,96 @@ describe("getEpisodes — visibility reconciliation", () => {
       createMockDocument({ youtubePrivacyStatus: undefined }, "legacy"),
     ];
     mockGet.mockResolvedValue({ docs, empty: false });
-    mockVisibilitySafe.mockResolvedValue(new Map([["legacy", "public"]]));
+    mockVisibilitySafe.mockResolvedValue(new Map([["legacy", { visibility: "public" }]]));
 
     const episodes = await getEpisodes();
 
     expect(mockVisibilitySafe).toHaveBeenCalledWith(["legacy"]);
     expect(episodes.map((e) => e.id)).toEqual(["legacy"]);
+  });
+
+  it("33.31: ao marcar public, grava scheduledPublishAt na mesma gravação da visibilidade", async () => {
+    const docs = [
+      createMockDocument(
+        { youtubePrivacyStatus: "private", publishedAt: "2026-11-30T12:00:00Z" },
+        "membros"
+      ),
+    ];
+    mockGet.mockResolvedValue({ docs, empty: false });
+    const agendamento = new Date("2026-12-02T10:00:00Z");
+    mockVisibilitySafe.mockResolvedValue(
+      new Map([["membros", { visibility: "public", publishAt: agendamento }]])
+    );
+
+    const episodes = await getEpisodes();
+
+    expect(mockBatchUpdate).toHaveBeenCalledTimes(1);
+    expect(mockBatchUpdate).toHaveBeenCalledWith(
+      { __docId: "membros" },
+      {
+        youtubePrivacyStatus: "public",
+        visibilityUpdatedAt: "__SERVER_TIMESTAMP__",
+        scheduledPublishAt: agendamento,
+      }
+    );
+    expect(mockBatchCommit).toHaveBeenCalledTimes(1);
+    // O episódio devolvido nesta leitura já usa o agendamento.
+    expect(episodes[0].scheduledPublishAt).toEqual(agendamento);
+    expect(episodes[0].displayDate).toEqual(agendamento);
+    expect(episodes[0].publishedAt).toEqual(new Date("2026-11-30T12:00:00Z"));
+  });
+
+  it("33.31: fica público sem agendamento: grava só a visibilidade", async () => {
+    const docs = [createMockDocument({ youtubePrivacyStatus: "private" }, "direto")];
+    mockGet.mockResolvedValue({ docs, empty: false });
+    mockVisibilitySafe.mockResolvedValue(new Map([["direto", { visibility: "public" }]]));
+
+    const episodes = await getEpisodes();
+
+    expect(mockBatchUpdate).toHaveBeenCalledWith(
+      { __docId: "direto" },
+      { youtubePrivacyStatus: "public", visibilityUpdatedAt: "__SERVER_TIMESTAMP__" }
+    );
+    expect(episodes[0].scheduledPublishAt).toBeUndefined();
+  });
+
+  it("33.31: não grava scheduledPublishAt quando a mudança não é para public", async () => {
+    const docs = [
+      createMockDocument({ youtubePrivacyStatus: "public" }, "pub"),
+      createMockDocument({ youtubePrivacyStatus: "private" }, "nao-listado"),
+    ];
+    mockGet.mockResolvedValue({ docs, empty: false });
+    mockVisibilitySafe.mockResolvedValue(
+      new Map([
+        ["nao-listado", { visibility: "unlisted", publishAt: new Date("2026-12-02T10:00:00Z") }],
+      ])
+    );
+
+    await getEpisodes();
+
+    expect(mockBatchUpdate).toHaveBeenCalledWith(
+      { __docId: "nao-listado" },
+      { youtubePrivacyStatus: "unlisted", visibilityUpdatedAt: "__SERVER_TIMESTAMP__" }
+    );
+  });
+
+  it("33.31: falha na gravação só registra log; o episódio sai com o agendamento", async () => {
+    const docs = [createMockDocument({ youtubePrivacyStatus: "private" }, "membros")];
+    mockGet.mockResolvedValue({ docs, empty: false });
+    const agendamento = new Date("2026-12-02T10:00:00Z");
+    mockVisibilitySafe.mockResolvedValue(
+      new Map([["membros", { visibility: "public", publishAt: agendamento }]])
+    );
+    mockBatchCommit.mockRejectedValueOnce(new Error("permission denied"));
+
+    const episodes = await getEpisodes();
+
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      "Failed to write-through youtubePrivacyStatus",
+      expect.objectContaining({ writes: 1, error: "permission denied" })
+    );
+    expect(episodes.map((e) => e.id)).toEqual(["membros"]);
+    expect(episodes[0].displayDate).toEqual(agendamento);
   });
 
   it("does not call commit when no doc actually diverged from YouTube", async () => {
@@ -1113,7 +1426,7 @@ describe("getEpisodes — visibility reconciliation", () => {
       createMockDocument({ youtubePrivacyStatus: "private" }, "still-private"),
     ];
     mockGet.mockResolvedValue({ docs, empty: false });
-    mockVisibilitySafe.mockResolvedValue(new Map([["still-private", "private-or-deleted"]]));
+    mockVisibilitySafe.mockResolvedValue(new Map([["still-private", { visibility: "private-or-deleted" }]]));
 
     await getEpisodes();
 

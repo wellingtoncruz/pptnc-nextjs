@@ -71,8 +71,19 @@ export interface Episode {
   title: string;
   /** Episode description/summary */
   description: string;
-  /** Publication date */
+  /**
+   * Data de publicação: `effectivePublishedAt` do banco (gravada pelo Sync da
+   * IAra) ou, se faltar, `publishedAt`. Usada nos dados estruturados, no
+   * sitemap e no feed.
+   */
   publishedAt: Date;
+  /**
+   * Data mostrada na página e nos cards, e usada na ordenação das listas:
+   * a maior entre `publishedAt` e `scheduledPublishAt` (story 33.31).
+   */
+  displayDate: Date;
+  /** Data de agendamento do YouTube, gravada pelo site ao marcar `public` */
+  scheduledPublishAt?: Date;
   /** Episode duration in seconds */
   duration: number;
   /** YouTube video ID for embedding */
@@ -118,6 +129,10 @@ export interface EpisodeEntity {
   description: string;
   /** Publication date as ISO string */
   publishedAt: string | Date | number;
+  /** Data de publicação gravada pelo Sync da IAra (Timestamp do Firestore) */
+  effectivePublishedAt?: unknown;
+  /** Data de agendamento gravada pelo site ao marcar `public` (story 33.31) */
+  scheduledPublishAt?: unknown;
   /** Duration in seconds */
   duration: number;
   /** YouTube playlist ID */

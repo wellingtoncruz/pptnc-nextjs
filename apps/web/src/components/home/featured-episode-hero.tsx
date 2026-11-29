@@ -77,7 +77,7 @@ export function FeaturedEpisodeHero({
 
           {/* Metadata */}
           <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-            <span>{formatDate(episode.publishedAt)}</span>
+            <span>{formatDate(episode.displayDate)}</span>
             {episode.duration > 0 && (
               <>
                 <span>•</span>

@@ -29,6 +29,7 @@ const mockEpisode = {
   youtubeId: "abc123",
   spotifyUrl: "https://spotify.com/episode/123",
   publishedAt: "2024-01-15T10:00:00Z",
+  displayDate: "2024-01-15T10:00:00Z",
   duration: 3600,
   topics: ["Tech", "Programming"],
   guests: [],

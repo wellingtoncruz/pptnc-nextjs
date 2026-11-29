@@ -37,7 +37,10 @@ export function EpisodeHeader({
 
       {/* Metadata - date and duration */}
       <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
-        <span>{formatDate(episode.publishedAt)}</span>
+        {/* Story 33.31: data mostrada; `dateTime` traz o instante exato. */}
+        <time dateTime={toIsoOrUndefined(episode.displayDate)}>
+          {formatDate(episode.displayDate)}
+        </time>
         {episode.duration > 0 && (
           <>
             <span>•</span>
@@ -60,4 +63,9 @@ export function EpisodeHeader({
       )}
     </header>
   );
+}
+
+function toIsoOrUndefined(value: Date | string): string | undefined {
+  const date = value instanceof Date ? value : new Date(value);
+  return isNaN(date.getTime()) ? undefined : date.toISOString();
 }

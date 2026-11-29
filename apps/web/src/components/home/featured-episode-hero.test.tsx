@@ -34,6 +34,7 @@ const mockEpisode: Episode = {
   title: "Test Episode Title",
   description: "This is a test episode description for testing purposes.",
   publishedAt: new Date("2026-01-10T12:00:00Z"),
+  displayDate: new Date("2026-01-10T12:00:00Z"),
   duration: 5400, // 1h 30min
   youtubeId: "abc123",
   thumbnailUrl: "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
@@ -96,6 +97,21 @@ describe("FeaturedEpisodeHero", () => {
       render(<FeaturedEpisodeHero episode={mockEpisode} />);
 
       expect(screen.getByText(/jan/i)).toBeInTheDocument();
+    });
+
+    it("33.31: mostra displayDate, não publishedAt", () => {
+      render(
+        <FeaturedEpisodeHero
+          episode={{
+            ...mockEpisode,
+            publishedAt: new Date("2026-11-20T12:00:00Z"),
+            displayDate: new Date("2026-12-02T12:00:00Z"),
+          }}
+        />
+      );
+
+      expect(screen.getByText(/dez.*2026/i)).toBeInTheDocument();
+      expect(screen.queryByText(/nov.*2026/i)).not.toBeInTheDocument();
     });
 
     it("renders duration when available", () => {

@@ -24,6 +24,15 @@ function formatItunesDuration(seconds: number): string {
   return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
 }
 
+function publishedTime(episode: Episode): number {
+  const time = new Date(episode.publishedAt).getTime();
+  return isNaN(time) ? -Infinity : time;
+}
+
+function compareDesc(a: number, b: number): number {
+  return a === b ? 0 : a > b ? -1 : 1;
+}
+
 function buildEpisodeItem(episode: Episode): string {
   const episodeUrl = `${BASE_URL}/episodios/${episode.slug}`;
   const pubDate = new Date(episode.publishedAt).toUTCString();
@@ -43,7 +52,10 @@ function buildEpisodeItem(episode: Episode): string {
 
 export async function GET(): Promise<Response> {
   // Falha de leitura propaga: nunca um feed sem episódios.
-  const episodes = await withTimeout(getEpisodes(), PAGE_DATA_TIMEOUT_MS, "feed.xml");
+  const listed = await withTimeout(getEpisodes(), PAGE_DATA_TIMEOUT_MS, "feed.xml");
+  // Story 33.31: a lista vem ordenada pela data mostrada; o feed usa a data de
+  // publicação, então ordena por ela (mais nova primeiro). Data inválida por último.
+  const episodes = [...listed].sort((a, b) => compareDesc(publishedTime(a), publishedTime(b)));
 
   const lastBuildDate =
     episodes.length > 0
