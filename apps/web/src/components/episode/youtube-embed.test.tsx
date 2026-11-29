@@ -328,4 +328,151 @@ describe("YouTubeEmbed", () => {
       });
     });
   });
+
+  describe("33.28: modo iframe (página do episódio)", () => {
+    it("renderiza o <iframe> de incorporação já na montagem, sem miniatura nem botão", () => {
+      const { container } = render(
+        <YouTubeEmbed mode="iframe" youtubeId="abc123" title="Test Video" />
+      );
+
+      const iframe = container.querySelector("iframe");
+      expect(iframe).not.toBeNull();
+      expect(iframe).toHaveAttribute("title", "Test Video");
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
+      expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    });
+
+    it("src com enablejsapi=1 e sem autoplay", () => {
+      const { container } = render(
+        <YouTubeEmbed mode="iframe" youtubeId="abc123" title="Test Video" />
+      );
+
+      const src = container.querySelector("iframe")?.getAttribute("src") ?? "";
+      const url = new URL(src);
+      expect(url.origin + url.pathname).toBe("https://www.youtube.com/embed/abc123");
+      expect(url.searchParams.get("enablejsapi")).toBe("1");
+      expect(url.searchParams.has("autoplay")).toBe(false);
+    });
+
+    it("bloco do player com data-youtube-player e proporção de vídeo", () => {
+      const { container } = render(
+        <YouTubeEmbed mode="iframe" youtubeId="abc123" title="Test Video" className="extra" />
+      );
+
+      const block = container.firstChild as HTMLElement;
+      expect(block).toHaveAttribute("data-youtube-player");
+      expect(block).toHaveClass("aspect-video", "extra");
+      expect(block.querySelector("iframe")).not.toBeNull();
+    });
+
+    it("liga a API do YouTube ao <iframe> existente e avisa quando o player fica pronto", async () => {
+      const onPlayerReady = vi.fn();
+      const onStateChange = vi.fn();
+      const mockPlayer = { seekTo: vi.fn(), destroy: vi.fn() };
+      const constructed: Array<{ target: unknown; config: Record<string, unknown> }> = [];
+
+      const MockPlayer = function (
+        this: typeof mockPlayer,
+        target: HTMLElement,
+        config: {
+          events: {
+            onReady: (e: { target: typeof mockPlayer }) => void;
+            onStateChange: (e: { data: number }) => void;
+          };
+        }
+      ) {
+        constructed.push({ target, config: config as unknown as Record<string, unknown> });
+        setTimeout(() => {
+          config.events.onReady({ target: mockPlayer });
+          config.events.onStateChange({ data: 2 });
+        }, 0);
+        Object.assign(this, mockPlayer);
+      } as unknown as typeof YT.Player;
+      window.YT = { Player: MockPlayer } as unknown as typeof YT;
+
+      const { container } = render(
+        <YouTubeEmbed
+          mode="iframe"
+          youtubeId="abc123"
+          title="Test Video"
+          onPlayerReady={onPlayerReady}
+          onStateChange={onStateChange}
+        />
+      );
+
+      await waitFor(() => {
+        expect(onPlayerReady).toHaveBeenCalledWith(mockPlayer);
+      });
+      expect(onStateChange).toHaveBeenCalledWith(2);
+      expect(constructed).toHaveLength(1);
+      // Ligado ao <iframe> do HTML, sem criar outro player nem pedir autoplay
+      expect(constructed[0].target).toBe(container.querySelector("iframe"));
+      expect(constructed[0].config).not.toHaveProperty("videoId");
+      expect(constructed[0].config).not.toHaveProperty("playerVars");
+    });
+
+    it("carrega o script da API depois da montagem, quando ela ainda não existe", async () => {
+      render(<YouTubeEmbed mode="iframe" youtubeId="abc123" title="Test Video" />);
+
+      await waitFor(() => {
+        expect(
+          document.querySelector('script[src="https://www.youtube.com/iframe_api"]')
+        ).not.toBeNull();
+      });
+      expect(window.__ytCallbackQueue?.length).toBe(1);
+    });
+
+    it("ao desmontar não chama destroy (o <iframe> é do React) e sai da fila", async () => {
+      const { unmount } = render(
+        <YouTubeEmbed mode="iframe" youtubeId="abc123" title="Test Video" />
+      );
+      await waitFor(() => expect(window.__ytCallbackQueue?.length).toBe(1));
+
+      unmount();
+
+      expect(window.__ytCallbackQueue?.length).toBe(0);
+    });
+
+    it("trocar a referência dos callbacks não recria o player; desmontar avisa onPlayerGone", async () => {
+      let constructed = 0;
+      const MockPlayer = function (
+        this: unknown,
+        _target: HTMLElement,
+        config: { events: { onReady: (e: { target: unknown }) => void } }
+      ) {
+        constructed++;
+        setTimeout(() => config.events.onReady({ target: this }), 0);
+      } as unknown as typeof YT.Player;
+      window.YT = { Player: MockPlayer } as unknown as typeof YT;
+
+      const first = vi.fn();
+      const second = vi.fn();
+      const onPlayerGone = vi.fn();
+      const { rerender, unmount } = render(
+        <YouTubeEmbed mode="iframe" youtubeId="abc123" title="T" onPlayerReady={first} onPlayerGone={onPlayerGone} />
+      );
+      rerender(
+        <YouTubeEmbed mode="iframe" youtubeId="abc123" title="T" onPlayerReady={second} onPlayerGone={onPlayerGone} />
+      );
+
+      await waitFor(() => expect(second).toHaveBeenCalledTimes(1));
+      expect(constructed).toBe(1);
+      expect(first).not.toHaveBeenCalled();
+      expect(onPlayerGone).not.toHaveBeenCalled();
+
+      unmount();
+      expect(onPlayerGone).toHaveBeenCalledTimes(1);
+    });
+
+    it("sem youtubeId mostra o aviso de vídeo indisponível", () => {
+      render(<YouTubeEmbed mode="iframe" youtubeId="" title="Test Video" />);
+      expect(screen.getByText("Video nao disponivel")).toBeInTheDocument();
+    });
+
+    it("o modo padrão continua sendo a miniatura com clique", () => {
+      const { container } = render(<YouTubeEmbed youtubeId="abc123" title="Test Video" />);
+      expect(container.querySelector("iframe")).toBeNull();
+      expect(screen.getByRole("button", { name: /reproduzir/i })).toBeInTheDocument();
+    });
+  });
 });

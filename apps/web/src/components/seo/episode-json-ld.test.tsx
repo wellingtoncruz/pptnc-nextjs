@@ -180,7 +180,22 @@ describe("EpisodeJsonLd", () => {
     expect(jsonLd.associatedMedia["@type"]).toBe("VideoObject");
     expect(jsonLd.associatedMedia.name).toBe("Test Episode Title");
     expect(jsonLd.associatedMedia.embedUrl).toBe("https://www.youtube.com/embed/xyz789");
-    expect(jsonLd.associatedMedia.contentUrl).toBe("https://www.youtube.com/watch?v=xyz789");
+  });
+
+  it("33.28: VideoObject tem name, thumbnailUrl, uploadDate e embedUrl, sem contentUrl", () => {
+    const episode = createMockEpisode({ youtubeId: "xyz789" });
+    const { container } = render(
+      <EpisodeJsonLd episode={episode} baseUrl={baseUrl} />
+    );
+
+    const script = container.querySelector('script[type="application/ld+json"]');
+    const video = JSON.parse(script?.textContent || "{}").associatedMedia;
+
+    expect(video.name).toBe("Test Episode Title");
+    expect(video.thumbnailUrl).toBe("https://example.com/thumb.jpg");
+    expect(video.uploadDate).toBe("2026-01-15T10:00:00.000Z");
+    expect(video.embedUrl).toBe("https://www.youtube.com/embed/xyz789");
+    expect(video).not.toHaveProperty("contentUrl");
   });
 
   it("uses YouTube default thumbnail when thumbnailUrl is empty", () => {
@@ -249,7 +264,6 @@ describe("EpisodeJsonLd", () => {
 
     // Should still generate URLs (even if invalid) without crashing
     expect(jsonLd.associatedMedia.embedUrl).toBe("https://www.youtube.com/embed/");
-    expect(jsonLd.associatedMedia.contentUrl).toBe("https://www.youtube.com/watch?v=");
   });
 
   it("includes episodeNumber from position", () => {

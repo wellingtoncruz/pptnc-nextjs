@@ -49,7 +49,7 @@ function EpisodeContent({
   previousEpisode,
   nextEpisode,
 }: EpisodeYouTubeWrapperProps) {
-  const { setPlayer, registerStartPlayback, seekTo, isReady } = useYouTube();
+  const { setPlayer, clearPlayer, registerStartPlayback, positionAt } = useYouTube();
   const hasAppliedInitialSeek = useRef(false);
 
   // `?t=` e `?tab=` são lidos no navegador, depois da hidratação.
@@ -59,13 +59,14 @@ function EpisodeContent({
   const initialTimestamp = deepLink.timestamp;
   const initialTab = deepLink.tab;
 
-  // Handle initial timestamp from deep link
+  // `?t=`: posiciona o player no minuto, sem tocar (Story 33.28). Se o player
+  // ainda não respondeu, o contexto guarda o pedido e aplica quando ficar pronto.
   useEffect(() => {
-    if (initialTimestamp !== undefined && isReady && !hasAppliedInitialSeek.current) {
-      seekTo(initialTimestamp);
+    if (initialTimestamp !== undefined && !hasAppliedInitialSeek.current) {
+      positionAt(initialTimestamp, episode.youtubeId);
       hasAppliedInitialSeek.current = true;
     }
-  }, [initialTimestamp, isReady, seekTo]);
+  }, [initialTimestamp, positionAt, episode.youtubeId]);
 
   return (
     <article className="space-y-8">
@@ -73,6 +74,7 @@ function EpisodeContent({
       <EpisodeHeader
         episode={episode}
         onYouTubePlayerReady={setPlayer}
+        onYouTubePlayerGone={clearPlayer}
         registerStartPlayback={registerStartPlayback}
       />
 

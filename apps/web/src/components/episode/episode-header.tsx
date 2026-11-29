@@ -11,6 +11,8 @@ interface EpisodeHeaderProps {
   episode: Episode;
   /** Callback when YouTube player is ready (for timestamp sync) */
   onYouTubePlayerReady?: (player: YT.Player) => void;
+  /** O player do YouTube saiu da página (aba Spotify) */
+  onYouTubePlayerGone?: () => void;
   /** Register a callback to start video playback */
   registerStartPlayback?: (callback: () => void) => void;
 }
@@ -18,17 +20,21 @@ interface EpisodeHeaderProps {
 export function EpisodeHeader({
   episode,
   onYouTubePlayerReady,
+  onYouTubePlayerGone,
   registerStartPlayback,
 }: EpisodeHeaderProps) {
   return (
     <header className="space-y-6">
-      {/* Media Player - YouTube with optional Spotify tab */}
+      {/* Media Player - YouTube with optional Spotify tab.
+          Story 33.28: o <iframe> do YouTube vem no HTML, sem clique. */}
       <MediaTabs
+        youtubeMode="iframe"
         youtubeId={episode.youtubeId}
         thumbnailUrl={episode.thumbnailUrl}
         spotifyUrl={episode.spotifyUrl}
         title={episode.title}
         onYouTubePlayerReady={onYouTubePlayerReady}
+        onYouTubePlayerGone={onYouTubePlayerGone}
         registerStartPlayback={registerStartPlayback}
       />
 

@@ -5,6 +5,8 @@ vi.mock("@/lib/datastore/episodes", () => ({
   getTopicsWithEpisodes: vi.fn(),
 }));
 
+import { resolveSitemap } from "next/dist/build/webpack/loaders/metadata/resolve-route-data";
+
 import sitemap from "./sitemap";
 import { getEpisodes, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
 
@@ -235,5 +237,137 @@ describe("sitemap", () => {
     vi.mocked(getEpisodes).mockRejectedValue(new Error("Datastore unavailable"));
 
     await expect(sitemap()).rejects.toThrow("Datastore unavailable");
+  });
+});
+
+describe("sitemap — vídeos (33.28)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue([]);
+  });
+
+  const episodes = [
+    {
+      slug: "ep-1",
+      title: "IA & Carreira <ao vivo>",
+      description: "Conversa sobre \"IA\" e carreira",
+      youtubeId: "vid1",
+      thumbnailUrl: "https://i.ytimg.com/vi/vid1/maxresdefault.jpg",
+      publishedAt: new Date("2026-03-01"),
+    },
+    {
+      slug: "ep-2",
+      title: "Sem descrição",
+      description: "",
+      youtubeId: "vid2",
+      thumbnailUrl: "",
+      publishedAt: new Date("2026-02-01"),
+    },
+  ] as unknown as Episode[];
+
+  it("cada episódio tem uma entrada de vídeo com título, descrição, miniatura e player_loc", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue(episodes);
+
+    const result = await sitemap();
+    const episodePages = result.filter((item) => item.url.includes("/episodios/"));
+    const withVideo = episodePages.filter((item) => item.videos?.length === 1);
+
+    expect(withVideo).toHaveLength(episodes.length);
+    expect(withVideo[0].videos?.[0]).toEqual({
+      title: "IA &amp; Carreira &lt;ao vivo&gt;",
+      description: "Conversa sobre &quot;IA&quot; e carreira",
+      thumbnail_loc: "https://i.ytimg.com/vi/vid1/maxresdefault.jpg",
+      player_loc: "https://www.youtube.com/embed/vid1",
+    });
+  });
+
+  it("sem descrição usa o título; sem miniatura usa a do YouTube", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue(episodes);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.endsWith("/episodios/ep-2"))?.videos?.[0];
+
+    expect(video?.description).toBe("Sem descrição");
+    expect(video?.thumbnail_loc).toBe("https://img.youtube.com/vi/vid2/hqdefault.jpg");
+    expect(video?.player_loc).toBe("https://www.youtube.com/embed/vid2");
+  });
+
+  it("descrição limitada a 2048 caracteres (limite do sitemap de vídeo)", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], description: "a".repeat(3000) },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.description).toHaveLength(2048);
+  });
+
+  it("XML gerado pelo serializador do Next é válido e escapa uma única vez", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue(episodes);
+
+    const xml = resolveSitemap(await sitemap());
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+
+    expect(doc.getElementsByTagName("parsererror")).toHaveLength(0);
+    const titles = Array.from(doc.getElementsByTagName("video:title")).map((el) => el.textContent);
+    expect(titles).toEqual(["IA & Carreira <ao vivo>", "Sem descrição"]);
+    expect(doc.getElementsByTagName("video:video")).toHaveLength(episodes.length);
+  });
+
+  it("tira caracteres inválidos em XML", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], title: "a\u0001b", description: "c\uFFFEd\uFFFF\uD800e\uDC00f" },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.title).toBe("ab");
+    expect(video?.description).toBe("cdef");
+  });
+
+  it("o corte em 2048 conta caracteres e não parte um emoji", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], description: "a".repeat(2047) + "😀" + "b" },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const description = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0]
+      .description as string;
+
+    expect(Array.from(description)).toHaveLength(2048);
+    expect(description.endsWith("😀")).toBe(true);
+  });
+
+  it("descrição só com espaços cai no título", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], title: "Título", description: "   \n " },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.description).toBe("Título");
+  });
+
+  it("sem descrição e sem título, a descrição não fica vazia", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[1], title: "", description: "" },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.description.trim()).not.toBe("");
+  });
+
+  it("páginas que não são de episódio não têm vídeo", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue(episodes);
+
+    const result = await sitemap();
+    const others = result.filter((item) => !item.url.includes("/episodios/"));
+
+    expect(others.every((item) => item.videos === undefined)).toBe(true);
   });
 });

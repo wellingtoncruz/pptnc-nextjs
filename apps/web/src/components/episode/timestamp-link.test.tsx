@@ -93,6 +93,48 @@ describe("TimestampLink", () => {
     expect(mockPlayVideo).toHaveBeenCalled();
   });
 
+  it("33.28: clique antes de o player responder é aplicado quando ele fica pronto", () => {
+    const mockPlayer = {
+      seekTo: vi.fn(),
+      playVideo: vi.fn(),
+    };
+
+    function TestPending() {
+      const { setPlayer } = useYouTube();
+      return (
+        <div>
+          <div data-youtube-player>player</div>
+          <button onClick={() => setPlayer(mockPlayer as unknown as YT.Player)}>Ready</button>
+          <TimestampLink seconds={95} />
+        </div>
+      );
+    }
+
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      render(
+        <YouTubeProvider>
+          <TestPending />
+        </YouTubeProvider>
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /ir para/i }));
+      expect(mockPlayer.seekTo).not.toHaveBeenCalled();
+      // Rola até o bloco do vídeo mesmo com o pedido pendente
+      expect(scrollIntoView).toHaveBeenCalled();
+
+      act(() => {
+        screen.getByText("Ready").click();
+      });
+      expect(mockPlayer.seekTo).toHaveBeenCalledWith(95, true);
+      expect(mockPlayer.playVideo).toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("works without YouTubeProvider (graceful degradation)", () => {
     // Should not throw when rendered outside of provider
     render(<TimestampLink seconds={30} />);

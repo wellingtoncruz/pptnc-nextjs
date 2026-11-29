@@ -5,8 +5,16 @@ import { MediaTabs } from "./media-tabs";
 
 // Mock the child components to isolate MediaTabs testing
 vi.mock("./youtube-embed", () => ({
-  YouTubeEmbed: ({ title, youtubeId }: { title: string; youtubeId: string }) => (
-    <div data-testid="youtube-embed" data-title={title} data-id={youtubeId}>
+  YouTubeEmbed: ({
+    title,
+    youtubeId,
+    mode,
+  }: {
+    title: string;
+    youtubeId: string;
+    mode?: string;
+  }) => (
+    <div data-testid="youtube-embed" data-title={title} data-id={youtubeId} data-mode={mode}>
       YouTube Player: {title}
     </div>
   ),
@@ -56,6 +64,30 @@ describe("MediaTabs", () => {
       const youtube = screen.getByTestId("youtube-embed");
       expect(youtube).toHaveAttribute("data-id", "abc123");
       expect(youtube).toHaveAttribute("data-title", "My Episode");
+    });
+  });
+
+  describe("33.28: modo do player", () => {
+    it("usa o modo miniatura por padrão", () => {
+      render(<MediaTabs youtubeId="abc123" title="Ep" />);
+      expect(screen.getByTestId("youtube-embed")).toHaveAttribute("data-mode", "thumbnail");
+    });
+
+    it("repassa o modo iframe sem Spotify", () => {
+      render(<MediaTabs youtubeId="abc123" title="Ep" youtubeMode="iframe" />);
+      expect(screen.getByTestId("youtube-embed")).toHaveAttribute("data-mode", "iframe");
+    });
+
+    it("repassa o modo iframe na aba de vídeo com Spotify", () => {
+      render(
+        <MediaTabs
+          youtubeId="abc123"
+          title="Ep"
+          spotifyUrl="https://open.spotify.com/episode/x"
+          youtubeMode="iframe"
+        />
+      );
+      expect(screen.getByTestId("youtube-embed")).toHaveAttribute("data-mode", "iframe");
     });
   });
 

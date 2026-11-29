@@ -112,8 +112,8 @@ describe("EpisodeYouTubeWrapper", () => {
     expect(screen.getByText(/próximos episódios/i)).toBeInTheDocument();
   });
 
-  it("renders play button for YouTube video", () => {
-    render(
+  it("33.28: renderiza o <iframe> do YouTube, sem botão de reproduzir", () => {
+    const { container } = render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
         transcriptParagraphs={mockParagraphs}
@@ -122,8 +122,9 @@ describe("EpisodeYouTubeWrapper", () => {
     );
 
     expect(
-      screen.getByRole("button", { name: /reproduzir/i })
-    ).toBeInTheDocument();
+      container.querySelector('[data-youtube-player] iframe[src^="https://www.youtube.com/embed/abc123"]')
+    ).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /reproduzir/i })).not.toBeInTheDocument();
   });
 
   it("renders article wrapper for content", () => {
@@ -320,42 +321,54 @@ describe("EpisodeYouTubeWrapper", () => {
       }
     });
 
-    describe("seekTo do ?t=", () => {
+    describe("posição do ?t= (33.28: posiciona, não toca)", () => {
       const seekTo = vi.fn();
+      const positionAt = vi.fn();
 
       afterEach(() => {
         youtubeMock.override = null;
         seekTo.mockReset();
+        positionAt.mockReset();
       });
 
-      function withReadyPlayer() {
+      function withMockedPlayer(isReady: boolean) {
         youtubeMock.override = {
           setPlayer: vi.fn(),
           registerStartPlayback: vi.fn(),
           seekTo,
-          isReady: true,
+          positionAt,
+          isReady,
         };
       }
 
-      it("?t=120 com o player pronto chama seekTo(120)", () => {
-        withReadyPlayer();
+      it("?t=120 posiciona o vídeo em 120 s, sem tocar", () => {
+        withMockedPlayer(true);
         renderAt("/episodios/test-episode?t=120");
 
-        expect(seekTo).toHaveBeenCalledTimes(1);
-        expect(seekTo).toHaveBeenCalledWith(120);
+        expect(positionAt).toHaveBeenCalledTimes(1);
+        expect(positionAt).toHaveBeenCalledWith(120, "abc123");
+        expect(seekTo).not.toHaveBeenCalled();
       });
 
-      it("?t=90s chama seekTo(90), como antes", () => {
-        withReadyPlayer();
+      it("?t=120 antes de o player responder também pede a posição (fica pendente no contexto)", () => {
+        withMockedPlayer(false);
+        renderAt("/episodios/test-episode?t=120");
+
+        expect(positionAt).toHaveBeenCalledWith(120, "abc123");
+      });
+
+      it("?t=90s posiciona em 90, como antes", () => {
+        withMockedPlayer(true);
         renderAt("/episodios/test-episode?t=90s");
 
-        expect(seekTo).toHaveBeenCalledWith(90);
+        expect(positionAt).toHaveBeenCalledWith(90, "abc123");
       });
 
-      it("?t=abc não chama seekTo", () => {
-        withReadyPlayer();
+      it("?t=abc é ignorado", () => {
+        withMockedPlayer(true);
         renderAt("/episodios/test-episode?t=abc");
 
+        expect(positionAt).not.toHaveBeenCalled();
         expect(seekTo).not.toHaveBeenCalled();
       });
     });

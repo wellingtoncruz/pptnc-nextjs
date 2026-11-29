@@ -3,7 +3,10 @@
 import { Youtube } from "lucide-react";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { YouTubeEmbed } from "@/components/episode/youtube-embed";
+import {
+  YouTubeEmbed,
+  type YouTubeEmbedMode,
+} from "@/components/episode/youtube-embed";
 import { SpotifyEmbed } from "@/components/episode/spotify-embed";
 import { cn } from "@/lib/utils";
 
@@ -36,8 +39,12 @@ interface MediaTabsProps {
   onYouTubePlayerReady?: (player: YT.Player) => void;
   /** Callback when YouTube player state changes */
   onYouTubeStateChange?: (state: number) => void;
+  /** Modo iframe: o player do YouTube saiu da página (aba Spotify) */
+  onYouTubePlayerGone?: () => void;
   /** Register a callback to start video playback */
   registerStartPlayback?: (callback: () => void) => void;
+  /** Modo de carga do player do YouTube (padrão: `thumbnail`) */
+  youtubeMode?: YouTubeEmbedMode;
 }
 
 export function MediaTabs({
@@ -49,16 +56,20 @@ export function MediaTabs({
   onYouTubePlayerReady,
   onYouTubeStateChange,
   registerStartPlayback,
+  onYouTubePlayerGone,
+  youtubeMode = "thumbnail",
 }: MediaTabsProps) {
   // If no Spotify URL, just render YouTube without tabs
   if (!spotifyUrl) {
     return (
       <YouTubeEmbed
+        mode={youtubeMode}
         youtubeId={youtubeId}
         thumbnailUrl={thumbnailUrl}
         title={title}
         className={className}
         onPlayerReady={onYouTubePlayerReady}
+        onPlayerGone={onYouTubePlayerGone}
         onStateChange={onYouTubeStateChange}
         registerStartPlayback={registerStartPlayback}
       />
@@ -86,10 +97,12 @@ export function MediaTabs({
 
       <TabsContent value="video">
         <YouTubeEmbed
+          mode={youtubeMode}
           youtubeId={youtubeId}
           thumbnailUrl={thumbnailUrl}
           title={title}
           onPlayerReady={onYouTubePlayerReady}
+          onPlayerGone={onYouTubePlayerGone}
           onStateChange={onYouTubeStateChange}
           registerStartPlayback={registerStartPlayback}
         />

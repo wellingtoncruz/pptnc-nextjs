@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 
 import { getEpisodes, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
+import { SITE_CONFIG } from "@/lib/constants";
 
 import type { Episode } from "@/types";
 
@@ -54,12 +55,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  // Episode pages (if available)
+  // Episode pages (if available). Story 33.28: cada uma informa o seu vídeo.
   const episodePages: MetadataRoute.Sitemap = episodes.map((episode) => ({
     url: `${baseUrl}/episodios/${episode.slug}`,
     lastModified: episode.publishedAt,
     changeFrequency: "monthly" as const,
     priority: 0.8,
+    ...(episode.youtubeId ? { videos: [episodeVideo(episode)] } : {}),
   }));
 
   // Páginas de tema: data do episódio mais recente do tema
@@ -80,4 +82,53 @@ function publishedTime(episode: Episode): number {
 
 function latestPublishedAt(episodes: Episode[]): Episode["publishedAt"] {
   return episodes.reduce((a, b) => (publishedTime(b) > publishedTime(a) ? b : a)).publishedAt;
+}
+
+/** Limite do protocolo de sitemap de vídeo do Google para `video:description`. */
+const VIDEO_DESCRIPTION_MAX = 2048;
+
+/**
+ * Entrada `<video:video>` do episódio: os mesmos título, miniatura e
+ * `embedUrl` do `VideoObject` da página.
+ *
+ * O Next 16 escreve esses campos no XML sem escapar; por isso o escape é feito
+ * aqui (`&` num título quebraria o sitemap inteiro).
+ */
+function episodeVideo(episode: Episode): NonNullable<MetadataRoute.Sitemap[number]["videos"]>[number] {
+  const thumbnail =
+    episode.thumbnailUrl || `https://img.youtube.com/vi/${episode.youtubeId}/hqdefault.jpg`;
+  const title = stripInvalidXml(episode.title ?? "");
+  const text =
+    [episode.description, title, SITE_CONFIG.name]
+      .map((value) => stripInvalidXml(value ?? ""))
+      .find((value) => value.trim() !== "") ?? SITE_CONFIG.name;
+  // Corte por caractere (não por unidade UTF-16), para não partir um emoji.
+  const description = Array.from(text).slice(0, VIDEO_DESCRIPTION_MAX).join("");
+  return {
+    title: escapeXml(title),
+    description: escapeXml(description),
+    thumbnail_loc: escapeXml(thumbnail),
+    player_loc: escapeXml(`https://www.youtube.com/embed/${episode.youtubeId}`),
+  };
+}
+
+/**
+ * Tira o que não é caractere válido em XML 1.0: controles, U+FFFE, U+FFFF e
+ * metades de surrogate soltas.
+ */
+function stripInvalidXml(value: string): string {
+  return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+}
+
+function escapeXml(value: string): string {
+  return (
+    stripInvalidXml(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;")
+  );
 }

@@ -275,3 +275,192 @@ describe("registerStartPlayback", () => {
     expect(mockStartPlayback).toHaveBeenCalledWith(250);
   });
 });
+
+describe("33.28: minuto pedido antes de o player responder (modo iframe)", () => {
+  function makePlayer() {
+    return {
+      seekTo: vi.fn(),
+      playVideo: vi.fn(),
+      cueVideoById: vi.fn(),
+      getPlayerState: vi.fn(() => 5), // CUED
+    };
+  }
+
+  function Harness({ player }: { player: ReturnType<typeof makePlayer> }) {
+    const { seekTo, positionAt, setPlayer } = useYouTube();
+    return (
+      <div>
+        <button onClick={() => seekTo(300)}>Seek</button>
+        <button onClick={() => positionAt(120, "vid1")}>Position</button>
+        <button onClick={() => setPlayer(player as unknown as YT.Player)}>Ready</button>
+      </div>
+    );
+  }
+
+  function setup() {
+    const player = makePlayer();
+    render(
+      <YouTubeProvider>
+        <Harness player={player} />
+      </YouTubeProvider>
+    );
+    const click = (name: string) => act(() => screen.getByText(name).click());
+    return { player, click };
+  }
+
+  it("clique antes de o player responder fica pendente e é aplicado quando ele fica pronto", () => {
+    const { player, click } = setup();
+
+    click("Seek");
+    expect(player.seekTo).not.toHaveBeenCalled();
+
+    click("Ready");
+    expect(player.seekTo).toHaveBeenCalledWith(300, true);
+    expect(player.playVideo).toHaveBeenCalledTimes(1);
+  });
+
+  it("o último clique pendente vale", () => {
+    const player = makePlayer();
+    function TwoClicks() {
+      const { seekTo, setPlayer } = useYouTube();
+      return (
+        <div>
+          <button onClick={() => seekTo(10)}>A</button>
+          <button onClick={() => seekTo(20)}>B</button>
+          <button onClick={() => setPlayer(player as unknown as YT.Player)}>Ready</button>
+        </div>
+      );
+    }
+    render(
+      <YouTubeProvider>
+        <TwoClicks />
+      </YouTubeProvider>
+    );
+    act(() => screen.getByText("A").click());
+    act(() => screen.getByText("B").click());
+    act(() => screen.getByText("Ready").click());
+
+    expect(player.seekTo).toHaveBeenCalledTimes(1);
+    expect(player.seekTo).toHaveBeenCalledWith(20, true);
+  });
+
+  it("posição (?t=) pendente é aplicada sem tocar quando o player fica pronto", () => {
+    const { player, click } = setup();
+
+    click("Position");
+    click("Ready");
+
+    expect(player.cueVideoById).toHaveBeenCalledWith({ videoId: "vid1", startSeconds: 120 });
+    expect(player.playVideo).not.toHaveBeenCalled();
+    expect(player.seekTo).not.toHaveBeenCalled();
+  });
+
+  it("posição com o player pronto posiciona sem tocar", () => {
+    const { player, click } = setup();
+
+    click("Ready");
+    click("Position");
+
+    expect(player.cueVideoById).toHaveBeenCalledWith({ videoId: "vid1", startSeconds: 120 });
+    expect(player.playVideo).not.toHaveBeenCalled();
+  });
+
+  it("clique feito depois da posição pendente prevalece", () => {
+    const { player, click } = setup();
+
+    click("Position");
+    click("Seek");
+    click("Ready");
+
+    expect(player.seekTo).toHaveBeenCalledWith(300, true);
+    expect(player.playVideo).toHaveBeenCalled();
+    expect(player.cueVideoById).not.toHaveBeenCalled();
+  });
+
+  it("posição pedida depois de um clique não para o vídeo", () => {
+    const { player, click } = setup();
+
+    click("Ready");
+    click("Seek");
+    click("Position");
+
+    expect(player.cueVideoById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["PLAYING", 1],
+    ["BUFFERING", 3],
+  ])("posição pendente é descartada se o visitante já deu play no <iframe> (%s)", (_name, state) => {
+    const { player, click } = setup();
+    player.getPlayerState.mockReturnValue(state);
+
+    click("Position");
+    click("Ready");
+
+    expect(player.cueVideoById).not.toHaveBeenCalled();
+  });
+
+  it("player sumiu (aba Áudio): clique fica pendente e é aplicado no setPlayer seguinte", () => {
+    const oldPlayer = makePlayer();
+    const newPlayer = makePlayer();
+    function WithClear() {
+      const { seekTo, setPlayer, clearPlayer, isReady } = useYouTube();
+      return (
+        <div>
+          <span data-testid="ready">{String(isReady)}</span>
+          <button onClick={() => setPlayer(oldPlayer as unknown as YT.Player)}>Old</button>
+          <button onClick={() => clearPlayer()}>Gone</button>
+          <button onClick={() => seekTo(42)}>Seek</button>
+          <button onClick={() => setPlayer(newPlayer as unknown as YT.Player)}>New</button>
+        </div>
+      );
+    }
+    render(
+      <YouTubeProvider>
+        <WithClear />
+      </YouTubeProvider>
+    );
+    const click = (name: string) => act(() => screen.getByText(name).click());
+
+    click("Old");
+    click("Gone");
+    expect(screen.getByTestId("ready")).toHaveTextContent("false");
+
+    click("Seek");
+    expect(oldPlayer.seekTo).not.toHaveBeenCalled();
+    expect(newPlayer.seekTo).not.toHaveBeenCalled();
+
+    click("New");
+    expect(newPlayer.seekTo).toHaveBeenCalledWith(42, true);
+    expect(newPlayer.playVideo).toHaveBeenCalled();
+    expect(oldPlayer.seekTo).not.toHaveBeenCalled();
+  });
+
+  it("erro do player ao aplicar o pendente não quebra o setPlayer", () => {
+    const { player, click } = setup();
+    player.seekTo.mockImplementation(() => {
+      throw new TypeError("contentWindow is null");
+    });
+
+    click("Seek");
+    expect(() => click("Ready")).not.toThrow();
+  });
+
+  it("player sem <iframe> (aba Áudio) não quebra o clique", () => {
+    const player = makePlayer();
+    player.seekTo.mockImplementation(() => {
+      throw new TypeError("contentWindow is null");
+    });
+    const { click } = (() => {
+      render(
+        <YouTubeProvider>
+          <Harness player={player} />
+        </YouTubeProvider>
+      );
+      return { click: (name: string) => act(() => screen.getByText(name).click()) };
+    })();
+
+    click("Ready");
+    expect(() => click("Seek")).not.toThrow();
+  });
+});

@@ -17,7 +17,6 @@ export function EpisodeJsonLd({ episode, baseUrl }: EpisodeJsonLdProps) {
   const episodeUrl = `${baseUrl}/episodios/${episode.slug}`;
   const thumbnailUrl = episode.thumbnailUrl || `https://img.youtube.com/vi/${episode.youtubeId}/hqdefault.jpg`;
   const youtubeEmbedUrl = `https://www.youtube.com/embed/${episode.youtubeId}`;
-  const youtubeWatchUrl = `https://www.youtube.com/watch?v=${episode.youtubeId}`;
 
   // Use ISO 8601 duration from contentDetails if available, otherwise convert seconds
   const duration = episode.contentDetails?.duration || formatDurationISO8601(episode.duration);
@@ -52,8 +51,9 @@ export function EpisodeJsonLd({ episode, baseUrl }: EpisodeJsonLdProps) {
       thumbnailUrl,
       uploadDate: publishedAt,
       duration,
+      // Story 33.28: só `embedUrl`. `contentUrl` apontava para a página do
+      // YouTube, que não é o arquivo do vídeo.
       embedUrl: youtubeEmbedUrl,
-      contentUrl: youtubeWatchUrl,
     },
   };
 

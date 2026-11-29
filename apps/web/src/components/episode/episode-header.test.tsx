@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 
 import { EpisodeHeader } from "./episode-header";
 
@@ -131,28 +132,46 @@ describe("EpisodeHeader", () => {
     expect(badges).toHaveLength(0);
   });
 
-  it("renders thumbnail image when available", () => {
-    const episode = createMockEpisode({
-      thumbnailUrl: "https://example.com/thumb.jpg",
-    });
-    render(<EpisodeHeader episode={episode} />);
+  it("33.28: o <iframe> de incorporação do YouTube vem no HTML, sem clique e sem autoplay", () => {
+    const episode = createMockEpisode({ youtubeId: "abc123" });
+    const { container } = render(<EpisodeHeader episode={episode} />);
 
-    const image = screen.getByRole("img");
-    expect(image).toHaveAttribute("alt", "Test Episode Title");
+    const iframe = container.querySelector("iframe");
+    expect(iframe).not.toBeNull();
+    const src = iframe?.getAttribute("src") ?? "";
+    expect(src).toMatch(/^https:\/\/www\.youtube\.com\/embed\/abc123\?/);
+    expect(src).toContain("enablejsapi=1");
+    expect(src).not.toContain("autoplay");
+    expect(iframe).toHaveAttribute("title", "Test Episode Title");
+    // Sem miniatura nem botão de play
+    expect(screen.queryByRole("button", { name: /reproduzir/i })).not.toBeInTheDocument();
   });
 
-  it("uses YouTube default thumbnail when thumbnailUrl is empty", () => {
-    // When thumbnailUrl is empty, YouTubeEmbed uses YouTube's default thumbnail
-    const episode = createMockEpisode({ thumbnailUrl: "" });
-    render(<EpisodeHeader episode={episode} />);
+  it("33.28: o <iframe> está no HTML do servidor, dentro do bloco do vídeo e sem hidden", () => {
+    const episode = createMockEpisode({ youtubeId: "abc123" });
+    const html = renderToString(<EpisodeHeader episode={episode} />);
+    const doc = new DOMParser().parseFromString(html, "text/html");
 
-    // Should show play button (YouTubeEmbed in thumbnail state)
-    expect(screen.getByRole("button")).toBeInTheDocument();
-    // The image should use YouTube's default thumbnail based on youtubeId
-    // Next.js Image component transforms the URL, so we check for the encoded version
-    const img = screen.getByRole("img");
-    expect(img.getAttribute("src")).toContain("img.youtube.com");
-    expect(img.getAttribute("src")).toContain("abc123");
+    const iframe = doc.querySelector("[data-youtube-player] iframe");
+    expect(iframe?.getAttribute("src")).toContain("https://www.youtube.com/embed/abc123");
+    for (let el: Element | null = iframe; el; el = el.parentElement) {
+      expect(el.hasAttribute("hidden")).toBe(false);
+    }
+  });
+
+  it("33.28: com Spotify, o <iframe> do YouTube está na aba padrão do HTML do servidor", () => {
+    const episode = createMockEpisode({
+      youtubeId: "abc123",
+      spotifyUrl: "https://open.spotify.com/episode/xyz",
+    });
+    const html = renderToString(<EpisodeHeader episode={episode} />);
+    const doc = new DOMParser().parseFromString(html, "text/html");
+
+    const iframe = doc.querySelector("[data-youtube-player] iframe");
+    expect(iframe?.getAttribute("src")).toContain("https://www.youtube.com/embed/abc123");
+    for (let el: Element | null = iframe; el; el = el.parentElement) {
+      expect(el.hasAttribute("hidden")).toBe(false);
+    }
   });
 
   it("shows video unavailable when youtubeId is missing", () => {

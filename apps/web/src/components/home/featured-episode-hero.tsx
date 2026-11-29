@@ -35,7 +35,9 @@ export function FeaturedEpisodeHero({
         {/* Video Player Section + CTAs */}
         <div className="flex flex-col gap-4 min-w-0">
           <div className="relative aspect-video overflow-hidden rounded-lg">
+            {/* Home: miniatura com clique, de propósito (Story 33.28 só muda o episódio) */}
             <YouTubeEmbed
+              mode="thumbnail"
               youtubeId={episode.youtubeId}
               title={episode.title}
               thumbnailUrl={episode.thumbnailUrl}
