@@ -98,6 +98,7 @@ import {
   getTopicsWithEpisodes,
   clearTopicsCache,
   getRelatedEpisodes,
+  getAdjacentEpisodes,
 } from "./episodes";
 
 // Sample mock document factory - matches Firestore document structure
@@ -675,6 +676,74 @@ describe("getEpisodeBySlugWithTranscript", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("getAdjacentEpisodes (story 33.9)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetFirestoreClient();
+    clearTopicsCache();
+    mockVisibilitySafe.mockResolvedValue(new Map());
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({ title: "Novo", publishedAt: "2022-03-01T00:00:00Z" }, "novo"),
+        createMockDocument({ title: "Meio", publishedAt: "2022-02-01T00:00:00Z" }, "meio"),
+        createMockDocument({ title: "Antigo", publishedAt: "2022-01-01T00:00:00Z" }, "antigo"),
+      ],
+      empty: false,
+    });
+  });
+
+  it("episódio do meio tem anterior (publicado antes) e próximo (publicado depois)", async () => {
+    const { previous, next } = await getAdjacentEpisodes("meio");
+    expect(previous?.id).toBe("antigo");
+    expect(next?.id).toBe("novo");
+  });
+
+  it("o mais novo não tem próximo", async () => {
+    const { previous, next } = await getAdjacentEpisodes("novo");
+    expect(previous?.id).toBe("meio");
+    expect(next).toBeNull();
+  });
+
+  it("o mais antigo não tem anterior", async () => {
+    const { previous, next } = await getAdjacentEpisodes("antigo");
+    expect(previous).toBeNull();
+    expect(next?.id).toBe("meio");
+  });
+
+  it("segue a ordem da listagem (data mostrada), não a da consulta", async () => {
+    // Agendado para depois: a data mostrada passa à frente do "Meio".
+    mockGet.mockResolvedValue({
+      docs: [
+        createMockDocument({ title: "Meio", publishedAt: "2022-02-01T00:00:00Z" }, "meio"),
+        createMockDocument(
+          {
+            title: "Agendado",
+            publishedAt: "2022-01-15T00:00:00Z",
+            scheduledPublishAt: "2022-03-01T00:00:00Z",
+          },
+          "agendado"
+        ),
+        createMockDocument({ title: "Antigo", publishedAt: "2022-01-01T00:00:00Z" }, "antigo"),
+      ],
+      empty: false,
+    });
+    expect((await getEpisodes()).map((ep) => ep.id)).toEqual(["agendado", "meio", "antigo"]);
+    const { previous, next } = await getAdjacentEpisodes("meio");
+    expect(previous?.id).toBe("antigo");
+    expect(next?.id).toBe("agendado");
+  });
+
+  it("slug fora da lista devolve os dois vazios", async () => {
+    expect(await getAdjacentEpisodes("nao-existe")).toEqual({ previous: null, next: null });
+  });
+
+  it("não faz leitura além da lista pública", async () => {
+    await getAdjacentEpisodes("meio");
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockDocGet).not.toHaveBeenCalled();
   });
 });
 

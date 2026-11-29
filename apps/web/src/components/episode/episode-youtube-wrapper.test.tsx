@@ -360,4 +360,59 @@ describe("EpisodeYouTubeWrapper", () => {
       });
     });
   });
+
+  describe("story 33.9: anterior e próximo", () => {
+    const neighbors = {
+      previousEpisode: { slug: "ep-anterior", title: "Episódio Anterior Título" },
+      nextEpisode: { slug: "ep-proximo", title: "Episódio Próximo Título" },
+    };
+    const related = [
+      { ...mockEpisode, id: "rel-1", slug: "relacionado-1", title: "Relacionado Um" },
+    ] as unknown as Episode[];
+
+    it("fica depois das abas e antes dos relacionados, no HTML do servidor", () => {
+      const html = renderToString(
+        <EpisodeYouTubeWrapper
+          episode={mockEpisode}
+          transcriptParagraphs={mockParagraphs}
+          episodeUrl="https://example.com/episodios/test-episode"
+          relatedEpisodes={related}
+          {...neighbors}
+        />
+      );
+      const tabs = html.indexOf("Today we discuss programming.");
+      const prev = html.indexOf('href="/episodios/ep-anterior"');
+      const next = html.indexOf('href="/episodios/ep-proximo"');
+      const rel = html.indexOf("Episódios Relacionados");
+      expect(tabs).toBeGreaterThan(-1);
+      expect(prev).toBeGreaterThan(tabs);
+      expect(next).toBeGreaterThan(prev);
+      expect(rel).toBeGreaterThan(next);
+    });
+
+    it("o bloco fica fora de painel de aba e de elemento oculto", () => {
+      render(
+        <EpisodeYouTubeWrapper
+          episode={mockEpisode}
+          transcriptParagraphs={mockParagraphs}
+          episodeUrl="https://example.com/episodios/test-episode"
+          {...neighbors}
+        />
+      );
+      const nav = screen.getByRole("navigation", { name: /anterior e próximo/i });
+      expect(nav.closest('[role="tabpanel"]')).toBeNull();
+      expect(nav.closest("[hidden]")).toBeNull();
+      expect(nav.closest('[aria-hidden="true"]')).toBeNull();
+    });
+
+    it("sem vizinhos não mostra o bloco", () => {
+      render(
+        <EpisodeYouTubeWrapper
+          episode={mockEpisode}
+          episodeUrl="https://example.com/episodios/test-episode"
+        />
+      );
+      expect(screen.queryByRole("navigation", { name: /anterior e próximo/i })).toBeNull();
+    });
+  });
 });

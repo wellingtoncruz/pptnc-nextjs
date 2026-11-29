@@ -9,6 +9,7 @@ import { GuestSection } from "./guest-section";
 import { SocialActions } from "./social-actions";
 import { SubscriptionCta } from "./subscription-cta";
 import { RelatedEpisodes } from "./related-episodes";
+import { EpisodeNeighbors, type EpisodeNeighbor } from "./episode-neighbors";
 
 import type { Episode, Chapter } from "@/types";
 import type { TranscriptParagraph } from "@/lib/transcript";
@@ -29,6 +30,10 @@ interface EpisodeYouTubeWrapperProps {
   transcriptParagraphs?: TranscriptParagraph[];
   relatedEpisodes?: ClientEpisode[];
   chapters?: Chapter[];
+  /** Episódio publicado antes (Story 33.9) */
+  previousEpisode?: EpisodeNeighbor | null;
+  /** Episódio publicado depois (Story 33.9) */
+  nextEpisode?: EpisodeNeighbor | null;
 }
 
 /**
@@ -41,6 +46,8 @@ function EpisodeContent({
   transcriptParagraphs,
   relatedEpisodes,
   chapters,
+  previousEpisode,
+  nextEpisode,
 }: EpisodeYouTubeWrapperProps) {
   const { setPlayer, registerStartPlayback, seekTo, isReady } = useYouTube();
   const hasAppliedInitialSeek = useRef(false);
@@ -89,12 +96,15 @@ function EpisodeContent({
         highlightedTimestamp={initialTimestamp}
       />
 
-      {/* 5. Episódios Relacionados */}
+      {/* 5. Anterior e próximo (Story 33.9) */}
+      <EpisodeNeighbors previous={previousEpisode} next={nextEpisode} />
+
+      {/* 6. Episódios Relacionados */}
       {relatedEpisodes && relatedEpisodes.length > 0 && (
         <RelatedEpisodes episodes={relatedEpisodes} />
       )}
 
-      {/* 6. CTA de Conversão - Final call-to-action */}
+      {/* 7. CTA de Conversão - Final call-to-action */}
       <SubscriptionCta />
     </article>
   );
@@ -110,6 +120,8 @@ export function EpisodeYouTubeWrapper({
   transcriptParagraphs,
   relatedEpisodes,
   chapters,
+  previousEpisode,
+  nextEpisode,
 }: EpisodeYouTubeWrapperProps) {
   return (
     <YouTubeProvider>
@@ -119,6 +131,8 @@ export function EpisodeYouTubeWrapper({
         transcriptParagraphs={transcriptParagraphs}
         relatedEpisodes={relatedEpisodes}
         chapters={chapters}
+        previousEpisode={previousEpisode}
+        nextEpisode={nextEpisode}
       />
     </YouTubeProvider>
   );

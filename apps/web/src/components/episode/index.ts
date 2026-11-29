@@ -2,6 +2,7 @@ export { ChapterShareButton } from "./chapter-share-button";
 export { ContentTabs, type ContentTabsProps } from "./content-tabs";
 export { EpisodeCard } from "./episode-card";
 export { EpisodeHeader } from "./episode-header";
+export { EpisodeNeighbors, type EpisodeNeighbor, type EpisodeNeighborsProps } from "./episode-neighbors";
 export { EpisodeYouTubeWrapper, type ClientEpisode } from "./episode-youtube-wrapper";
 export { GuestCard } from "./guest-card";
 export { GuestSection } from "./guest-section";

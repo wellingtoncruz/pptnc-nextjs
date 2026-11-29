@@ -5,7 +5,12 @@ import { Container } from "@/components/layout/container";
 import { EpisodeCard } from "@/components/episode/episode-card";
 import { SubscriptionCta } from "@/components/episode/subscription-cta";
 import { FeaturedEpisodeHero } from "@/components/home/featured-episode-hero";
-import { getEpisodes, getLatestEpisode } from "@/lib/datastore/episodes";
+import { TopicsSection } from "@/components/home/topics-section";
+import {
+  getEpisodes,
+  getLatestEpisode,
+  getTopicsWithEpisodes,
+} from "@/lib/datastore/episodes";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
@@ -25,10 +30,12 @@ export const dynamic = "error";
 export default async function HomePage() {
   // Falha de leitura propaga: no build, o build falha; na regeneração, o Next
   // mantém a página anterior. Nunca uma home vazia.
-  const [latestEpisode, episodes] = await withTimeout(
+  const [latestEpisode, episodes, topics] = await withTimeout(
     Promise.all([
       getLatestEpisode(),
       getEpisodes({ limit: 9 }), // Get 9 to have 8 after filtering out latest
+      // Story 33.9: temas com página, em ordem alfabética (a da listagem)
+      getTopicsWithEpisodes(),
     ]),
     PAGE_DATA_TIMEOUT_MS,
     "home"
@@ -95,6 +102,12 @@ export default async function HomePage() {
           </div>
         </section>
       )}
+
+      {/* Temas (Story 33.9): entre "Episódios anteriores" e o convite */}
+      <TopicsSection
+        topics={topics.map(({ name, slug }) => ({ name, slug }))}
+        className="mt-12 border-t border-border/50 pt-8"
+      />
 
       {/* Subscription CTA */}
       <section className="mt-12 lg:mt-16">

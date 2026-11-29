@@ -9,6 +9,7 @@ vi.mock("@/lib/datastore/episodes", () => ({
   getEpisodeBySlugWithTranscript: vi.fn(),
   getEpisodes: vi.fn(),
   getRelatedEpisodes: vi.fn().mockResolvedValue([]),
+  getAdjacentEpisodes: vi.fn().mockResolvedValue({ previous: null, next: null }),
 }));
 
 // Mock chunks datastore
@@ -27,6 +28,7 @@ vi.mock("next/navigation", () => ({
 // Import after mocks are set up
 import EpisodePage, { generateStaticParams, generateMetadata, dynamic, revalidate } from "./page";
 import {
+  getAdjacentEpisodes,
   getEpisodeBySlugWithTranscript,
   getEpisodes,
   getRelatedEpisodes,
@@ -260,6 +262,48 @@ Oi.`,
     expect(props.relatedEpisodes[0].slug).toBe("relacionado");
     expect(props.relatedEpisodes[0]).not.toHaveProperty("transcriptSrt");
     expect(props.relatedEpisodes[0]).not.toHaveProperty("transcript");
+  });
+
+  it("story 33.9: carrega os vizinhos e entrega só endereço e título ao cliente", async () => {
+    // O documento pode trazer outro slug; os vizinhos usam o pedido na URL.
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(
+      createMockEpisode({ slug: "slug-do-documento" })
+    );
+    vi.mocked(getAdjacentEpisodes).mockResolvedValueOnce({
+      previous: createMockEpisode({ id: "p", slug: "anterior", title: "Ep anterior", transcriptSrt: "x" }),
+      next: createMockEpisode({ id: "n", slug: "proximo", title: "Ep próximo" }),
+    });
+
+    const Page = await EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) });
+    expect(getAdjacentEpisodes).toHaveBeenCalledWith("test-episode");
+    const props = findWrapperElement(Page)!.props as {
+      previousEpisode: unknown;
+      nextEpisode: unknown;
+    };
+    expect(props.previousEpisode).toEqual({ slug: "anterior", title: "Ep anterior" });
+    expect(props.nextEpisode).toEqual({ slug: "proximo", title: "Ep próximo" });
+
+    render(Page);
+    expect(screen.getByRole("link", { name: /episódio anterior/i })).toHaveAttribute(
+      "href",
+      "/episodios/anterior"
+    );
+    expect(screen.getByRole("link", { name: /próximo episódio/i })).toHaveAttribute(
+      "href",
+      "/episodios/proximo"
+    );
+  });
+
+  it("story 33.9: episódio mais novo sai só com o anterior", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(createMockEpisode());
+    vi.mocked(getAdjacentEpisodes).mockResolvedValueOnce({
+      previous: createMockEpisode({ id: "p", slug: "anterior", title: "Ep anterior" }),
+      next: null,
+    });
+
+    render(await EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) }));
+    expect(screen.getByRole("link", { name: /episódio anterior/i })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /próximo episódio/i })).toBeNull();
   });
 
   it("SRT só com marcas não gera parágrafos e a aba Transcrição não aparece", async () => {

@@ -518,6 +518,32 @@ export async function getLatestEpisode(): Promise<Episode | null> {
   return episodes[0] || null;
 }
 
+/** Vizinhos de um episódio na ordem da listagem (Story 33.9). */
+export interface AdjacentEpisodes {
+  /** O seguinte na listagem (data mostrada mais antiga); `null` no último */
+  previous: Episode | null;
+  /** O que vem antes na listagem (data mostrada mais nova); `null` no primeiro */
+  next: Episode | null;
+}
+
+/**
+ * Story 33.9: episódio anterior e próximo, na mesma ordem da listagem (a
+ * lista pública em cache, da data mostrada mais nova para a mais antiga).
+ * Sai da lista já em cache: nenhuma leitura a mais por página gerada.
+ * Slug fora da lista devolve os dois vazios.
+ */
+export async function getAdjacentEpisodes(slug: string): Promise<AdjacentEpisodes> {
+  const episodes = await getCachedAllEpisodes();
+  const index = episodes.findIndex((episode) => episode.slug === slug);
+  if (index === -1) {
+    return { previous: null, next: null };
+  }
+  return {
+    previous: episodes[index + 1] ?? null,
+    next: index > 0 ? episodes[index - 1] : null,
+  };
+}
+
 /**
  * Clears the cache (useful for testing)
  * Note: In production, use revalidateTag('episodes') or revalidateTag('topics')

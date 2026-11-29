@@ -5,9 +5,14 @@ import type { Metadata } from "next";
 import type { Episode } from "@/types";
 
 import { Container } from "@/components/layout/container";
-import { EpisodeYouTubeWrapper, type ClientEpisode } from "@/components/episode";
+import {
+  EpisodeYouTubeWrapper,
+  type ClientEpisode,
+  type EpisodeNeighbor,
+} from "@/components/episode";
 import { EpisodeJsonLd } from "@/components/seo";
 import {
+  getAdjacentEpisodes,
   getEpisodeBySlugWithTranscript,
   getEpisodes,
   getRelatedEpisodes,
@@ -30,6 +35,11 @@ function toClientEpisode(episode: Episode): ClientEpisode {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { transcriptSrt: _srt, transcript: _txt, ...clientEpisode } = episode;
   return clientEpisode;
+}
+
+/** Story 33.9: do vizinho, o cliente recebe só o endereço e o título. */
+function toNeighbor(episode: Episode | null): EpisodeNeighbor | null {
+  return episode ? { slug: episode.slug, title: episode.title } : null;
 }
 
 interface EpisodePageProps {
@@ -132,14 +142,17 @@ async function loadEpisodePageData(slug: string) {
     return null;
   }
 
-  // Fetch related episodes, chapters, and resolve Spotify URL in parallel
-  const [relatedEpisodes, chapters, resolvedSpotifyUrl] = await Promise.all([
+  // Fetch related episodes, chapters, neighbors and resolve Spotify URL in
+  // parallel. Os vizinhos (Story 33.9) saem da lista pública já em cache,
+  // pelo slug pedido (o que casou com a lista), não pelo do documento.
+  const [relatedEpisodes, chapters, resolvedSpotifyUrl, adjacent] = await Promise.all([
     getRelatedEpisodes(episode, 4),
     getChaptersByVideoId(episode.youtubeId),
     resolveSpotifyUrl(episode.spotifyUrl),
+    getAdjacentEpisodes(slug),
   ]);
 
-  return { episode, relatedEpisodes, chapters, resolvedSpotifyUrl };
+  return { episode, relatedEpisodes, chapters, resolvedSpotifyUrl, adjacent };
 }
 
 export default async function EpisodePage({ params }: EpisodePageProps) {
@@ -159,7 +172,7 @@ export default async function EpisodePage({ params }: EpisodePageProps) {
     notFound();
   }
 
-  const { episode, relatedEpisodes, chapters, resolvedSpotifyUrl } = data;
+  const { episode, relatedEpisodes, chapters, resolvedSpotifyUrl, adjacent } = data;
 
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
   const episodeUrl = `${baseUrl}/episodios/${episode.slug}`;
@@ -183,6 +196,8 @@ export default async function EpisodePage({ params }: EpisodePageProps) {
           transcriptParagraphs={transcriptParagraphs}
           relatedEpisodes={relatedEpisodes.map(toClientEpisode)}
           chapters={chapters}
+          previousEpisode={toNeighbor(adjacent.previous)}
+          nextEpisode={toNeighbor(adjacent.next)}
         />
       </Container>
     </>

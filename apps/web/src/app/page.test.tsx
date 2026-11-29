@@ -4,6 +4,7 @@ import { render, screen } from "@testing-library/react";
 vi.mock("@/lib/datastore/episodes", () => ({
   getEpisodes: vi.fn(),
   getLatestEpisode: vi.fn(),
+  getTopicsWithEpisodes: vi.fn(),
 }));
 
 vi.mock("@/components/episode/episode-card", () => ({
@@ -22,7 +23,7 @@ vi.mock("@/components/episode/subscription-cta", () => ({
   SubscriptionCta: () => <div data-testid="subscription-cta" />,
 }));
 
-import { getEpisodes, getLatestEpisode } from "@/lib/datastore/episodes";
+import { getEpisodes, getLatestEpisode, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
 import HomePage, { dynamic, revalidate } from "./page";
 
 import type { Episode } from "@/types";
@@ -33,6 +34,7 @@ const episode = (id: string): Episode =>
 describe("HomePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue([]);
   });
 
   it("mostra o destaque e os anteriores sem repetir o destaque", async () => {
@@ -64,5 +66,48 @@ describe("HomePage", () => {
   it("regenera a cada 1 h e falha o build se virar dinâmica", () => {
     expect(revalidate).toBe(3600);
     expect(dynamic).toBe("error");
+  });
+
+  describe("story 33.9: seção Temas", () => {
+    const topic = (name: string, slug: string) => ({
+      name,
+      slug,
+      count: 1,
+      latestPublishedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+
+    it("um link por tema com página, na ordem da listagem, entre anteriores e o convite", async () => {
+      vi.mocked(getLatestEpisode).mockResolvedValue(episode("1"));
+      vi.mocked(getEpisodes).mockResolvedValue([episode("1"), episode("2")]);
+      vi.mocked(getTopicsWithEpisodes).mockResolvedValue([
+        topic("Carreira", "carreira"),
+        topic("Gestão", "gestao"),
+        topic("Inteligência Artificial", "inteligencia-artificial"),
+      ]);
+
+      const { container } = render(await HomePage());
+
+      const heading = screen.getByRole("heading", { level: 2, name: "Temas" });
+      const temas = Array.from(container.querySelectorAll('a[href^="/temas/"]'));
+      expect(temas.map((a) => a.getAttribute("href"))).toEqual([
+        "/temas/carreira",
+        "/temas/gestao",
+        "/temas/inteligencia-artificial",
+      ]);
+      expect(screen.queryByRole("link", { name: "Todos" })).toBeNull();
+
+      const anteriores = screen.getByRole("heading", { name: "Episódios anteriores" });
+      const cta = screen.getByTestId("subscription-cta");
+      expect(anteriores.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(heading.compareDocumentPosition(cta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("propaga a falha de leitura dos temas", async () => {
+      vi.mocked(getLatestEpisode).mockResolvedValue(episode("1"));
+      vi.mocked(getEpisodes).mockResolvedValue([episode("1")]);
+      vi.mocked(getTopicsWithEpisodes).mockRejectedValue(new Error("topics down"));
+
+      await expect(HomePage()).rejects.toThrow("topics down");
+    });
   });
 });
