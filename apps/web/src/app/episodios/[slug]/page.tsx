@@ -2,9 +2,10 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 
 import type { Metadata } from "next";
+import type { Episode } from "@/types";
 
 import { Container } from "@/components/layout/container";
-import { EpisodeYouTubeWrapper } from "@/components/episode";
+import { EpisodeYouTubeWrapper, type ClientEpisode } from "@/components/episode";
 import { EpisodeJsonLd } from "@/components/seo";
 import {
   getEpisodeBySlugWithTranscript,
@@ -14,6 +15,7 @@ import {
 import { getChaptersByVideoId } from "@/lib/datastore/chunks";
 import { resolveSpotifyUrl } from "@/lib/spotify/resolve-url";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
+import { buildTranscriptParagraphs } from "@/lib/transcript";
 
 /**
  * Story 33.1: metadata e página leem o episódio pela mesma leitura, memoizada
@@ -22,6 +24,13 @@ import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout"
  * `robots`: a 404 sai só com o `noindex` do Next.
  */
 const loadEpisode = cache((slug: string) => getEpisodeBySlugWithTranscript(slug));
+
+/** Story 33.2: o SRT e o texto bruto da transcrição ficam no servidor. */
+function toClientEpisode(episode: Episode): ClientEpisode {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { transcriptSrt: _srt, transcript: _txt, ...clientEpisode } = episode;
+  return clientEpisode;
+}
 
 interface EpisodePageProps {
   params: Promise<{
@@ -155,9 +164,14 @@ export default async function EpisodePage({ params }: EpisodePageProps) {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
   const episodeUrl = `${baseUrl}/episodios/${episode.slug}`;
 
+  // Story 33.2: os parágrafos da transcrição saem prontos daqui. O SRT e o
+  // texto bruto ficam no servidor: o componente cliente recebe o episódio sem
+  // eles, e nada disso vai para o HTML.
+  const transcriptParagraphs = buildTranscriptParagraphs(episode.transcriptSrt);
+  const clientEpisode = toClientEpisode(episode);
   const resolvedEpisode = resolvedSpotifyUrl !== episode.spotifyUrl
-    ? { ...episode, spotifyUrl: resolvedSpotifyUrl }
-    : episode;
+    ? { ...clientEpisode, spotifyUrl: resolvedSpotifyUrl }
+    : clientEpisode;
 
   return (
     <>
@@ -166,7 +180,8 @@ export default async function EpisodePage({ params }: EpisodePageProps) {
         <EpisodeYouTubeWrapper
           episode={resolvedEpisode}
           episodeUrl={episodeUrl}
-          relatedEpisodes={relatedEpisodes}
+          transcriptParagraphs={transcriptParagraphs}
+          relatedEpisodes={relatedEpisodes.map(toClientEpisode)}
           chapters={chapters}
         />
       </Container>

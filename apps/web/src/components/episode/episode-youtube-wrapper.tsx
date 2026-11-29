@@ -11,6 +11,7 @@ import { SubscriptionCta } from "./subscription-cta";
 import { RelatedEpisodes } from "./related-episodes";
 
 import type { Episode, Chapter } from "@/types";
+import type { TranscriptParagraph } from "@/lib/transcript";
 
 // A query string não muda sem navegação; não há o que assinar.
 const subscribeToNothing = () => () => {};
@@ -18,10 +19,15 @@ const getClientSearch = () => window.location.search;
 // No servidor (e na hidratação) a query é vazia: o HTML estático é o da aba padrão.
 const getServerSearch = () => "";
 
+/** Episódio como chega ao navegador: sem o SRT e sem o texto bruto (Story 33.2). */
+export type ClientEpisode = Omit<Episode, "transcriptSrt" | "transcript">;
+
 interface EpisodeYouTubeWrapperProps {
-  episode: Episode & { transcriptSrt?: string };
+  episode: ClientEpisode;
   episodeUrl: string;
-  relatedEpisodes?: Episode[];
+  /** Parágrafos da transcrição, montados no servidor (Story 33.2) */
+  transcriptParagraphs?: TranscriptParagraph[];
+  relatedEpisodes?: ClientEpisode[];
   chapters?: Chapter[];
 }
 
@@ -32,6 +38,7 @@ interface EpisodeYouTubeWrapperProps {
 function EpisodeContent({
   episode,
   episodeUrl,
+  transcriptParagraphs,
   relatedEpisodes,
   chapters,
 }: EpisodeYouTubeWrapperProps) {
@@ -73,7 +80,7 @@ function EpisodeContent({
         // remonta quando o link chega, para a aba pedida virar a ativa
         key={`${initialTab ?? "padrao"}-${initialTimestamp ?? ""}`}
         description={episode.description}
-        transcriptSrt={episode.transcriptSrt}
+        transcriptParagraphs={transcriptParagraphs}
         chapters={chapters}
         episodeId={episode.youtubeId}
         episodeTitle={episode.title}
@@ -100,6 +107,7 @@ function EpisodeContent({
 export function EpisodeYouTubeWrapper({
   episode,
   episodeUrl,
+  transcriptParagraphs,
   relatedEpisodes,
   chapters,
 }: EpisodeYouTubeWrapperProps) {
@@ -108,6 +116,7 @@ export function EpisodeYouTubeWrapper({
       <EpisodeContent
         episode={episode}
         episodeUrl={episodeUrl}
+        transcriptParagraphs={transcriptParagraphs}
         relatedEpisodes={relatedEpisodes}
         chapters={chapters}
       />

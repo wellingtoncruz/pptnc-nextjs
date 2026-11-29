@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 
 import type { Episode } from "@/types";
 
@@ -28,8 +29,24 @@ import EpisodePage, { generateStaticParams, generateMetadata, dynamic, revalidat
 import {
   getEpisodeBySlugWithTranscript,
   getEpisodes,
+  getRelatedEpisodes,
 } from "@/lib/datastore/episodes";
 import { getChaptersByVideoId } from "@/lib/datastore/chunks";
+import { EpisodeYouTubeWrapper } from "@/components/episode";
+
+/** Acha, na árvore devolvida pela página, o elemento do componente cliente. */
+function findWrapperElement(node: ReactNode): ReactElement<Record<string, unknown>> | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findWrapperElement(child);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isValidElement<Record<string, unknown>>(node)) return null;
+  if (node.type === EpisodeYouTubeWrapper) return node;
+  return findWrapperElement(node.props.children as ReactNode);
+}
 
 const createMockEpisode = (overrides?: Partial<Episode>): Episode => ({
   id: "abc123",
@@ -148,6 +165,123 @@ Hello, welcome to the podcast!`,
     // Both contents should be in DOM for SEO
     expect(screen.getByText("Episode description here")).toBeInTheDocument();
     expect(screen.getByText(/Hello, welcome to the podcast!/)).toBeInTheDocument();
+  });
+
+  // Story 33.2: limpeza e parágrafos no servidor; o SRT e o texto bruto não vão ao cliente.
+  it("monta os parágrafos limpos no servidor e não passa o SRT nem o texto bruto ao cliente", async () => {
+    const mockEpisode = createMockEpisode({
+      transcript: "então [Música] vamos lá de [ __ ] jeito.",
+      transcriptSrt: `1
+00:00:00,000 --> 00:00:02,000
+então [Música] vamos lá
+
+2
+00:00:02,000 --> 00:00:03,000
+[Música]
+
+3
+00:00:03,000 --> 00:00:05,000
+de [ __ ] jeito.`,
+    });
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(mockEpisode);
+
+    const Page = await EpisodePage({
+      params: Promise.resolve({ slug: "test-episode" }),
+    });
+
+    const wrapper = findWrapperElement(Page);
+    expect(wrapper).not.toBeNull();
+    const props = wrapper!.props as {
+      episode: Record<string, unknown>;
+      transcriptParagraphs: unknown;
+    };
+    expect(props.transcriptParagraphs).toEqual([
+      { startTime: 0, text: "então vamos lá de *** jeito." },
+    ]);
+    expect(props.episode).not.toHaveProperty("transcriptSrt");
+    expect(props.episode).not.toHaveProperty("transcript");
+    expect(props.episode.title).toBe("Test Episode Title");
+
+    const serializedProps = JSON.stringify(props);
+    expect(serializedProps).not.toContain("-->");
+    expect(serializedProps).not.toContain("[Música]");
+
+    render(Page);
+    expect(screen.getByText(/então vamos lá de \*\*\* jeito\./)).toBeInTheDocument();
+    expect(screen.queryByText(/\[Música\]/)).not.toBeInTheDocument();
+    // o minuto do parágrafo continua clicável
+    expect(screen.getByRole("button", { name: /ir para 0:00 no vídeo/i })).toBeInTheDocument();
+  });
+
+  it("não passa o SRT ao cliente mesmo com o link do Spotify resolvido", async () => {
+    const mockEpisode = createMockEpisode({
+      spotifyUrl: "https://spti.fi/curto",
+      transcript: "texto bruto",
+      transcriptSrt: `1
+00:00:00,000 --> 00:00:02,000
+Oi.`,
+    });
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(mockEpisode);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue({ url: "https://open.spotify.com/episode/1" } as Response);
+
+    try {
+      const Page = await EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) });
+      const props = findWrapperElement(Page)!.props as { episode: Record<string, unknown> };
+      expect(props.episode.spotifyUrl).toBe("https://open.spotify.com/episode/1");
+      expect(props.episode).not.toHaveProperty("transcriptSrt");
+      expect(props.episode).not.toHaveProperty("transcript");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+
+  it("não passa o SRT nem o texto bruto dos episódios relacionados ao cliente", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(createMockEpisode());
+    vi.mocked(getRelatedEpisodes).mockResolvedValueOnce([
+      createMockEpisode({
+        id: "rel-1",
+        slug: "relacionado",
+        transcript: "texto bruto",
+        transcriptSrt: `1
+00:00:00,000 --> 00:00:02,000
+[Música] oi.`,
+      }),
+    ]);
+
+    const Page = await EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) });
+    const props = findWrapperElement(Page)!.props as {
+      relatedEpisodes: Record<string, unknown>[];
+    };
+    expect(props.relatedEpisodes).toHaveLength(1);
+    expect(props.relatedEpisodes[0].slug).toBe("relacionado");
+    expect(props.relatedEpisodes[0]).not.toHaveProperty("transcriptSrt");
+    expect(props.relatedEpisodes[0]).not.toHaveProperty("transcript");
+  });
+
+  it("SRT só com marcas não gera parágrafos e a aba Transcrição não aparece", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(
+      createMockEpisode({
+        description: "Episode description here",
+        transcriptSrt: `1
+00:00:00,000 --> 00:00:02,000
+[Música]
+
+2
+00:00:02,000 --> 00:00:04,000
+[Aplausos]`,
+      })
+    );
+
+    const Page = await EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) });
+    const props = findWrapperElement(Page)!.props as { transcriptParagraphs: unknown };
+    expect(props.transcriptParagraphs).toEqual([]);
+
+    render(Page);
+    expect(screen.getByRole("tab", { name: /descrição/i })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /transcrição/i })).not.toBeInTheDocument();
   });
 
   it("renders only description tab when transcript is missing", async () => {

@@ -18,6 +18,7 @@ vi.mock("./youtube-context", async (importOriginal) => {
 });
 
 import type { Episode } from "@/types";
+import type { TranscriptParagraph } from "@/lib/transcript";
 
 const mockEpisode = {
   id: "ep-1",
@@ -31,20 +32,20 @@ const mockEpisode = {
   duration: 3600,
   topics: ["Tech", "Programming"],
   guests: [],
-  transcriptSrt: `1
-00:00:00,000 --> 00:00:05,500
-Hello, welcome to the show.
+} as unknown as Episode;
 
-2
-00:00:05,500 --> 00:00:12,000
-Today we discuss programming.`,
-} as unknown as Episode & { transcriptSrt?: string };
+// Story 33.2: a página entrega os parágrafos prontos; o episódio não traz o SRT.
+const mockParagraphs: TranscriptParagraph[] = [
+  { startTime: 0, text: "Hello, welcome to the show." },
+  { startTime: 5.5, text: "Today we discuss programming." },
+];
 
 describe("EpisodeYouTubeWrapper", () => {
   it("renders episode header with title", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -58,6 +59,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -70,6 +72,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -85,6 +88,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -98,6 +102,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -110,6 +115,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -123,6 +129,7 @@ describe("EpisodeYouTubeWrapper", () => {
     const { container } = render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -131,14 +138,9 @@ describe("EpisodeYouTubeWrapper", () => {
   });
 
   it("handles episode without transcript", () => {
-    const episodeNoTranscript = {
-      ...mockEpisode,
-      transcriptSrt: undefined,
-    };
-
     render(
       <EpisodeYouTubeWrapper
-        episode={episodeNoTranscript}
+        episode={mockEpisode}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -158,6 +160,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={episodeNoDescription}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -187,6 +190,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
         relatedEpisodes={relatedEpisodes}
       />
@@ -203,6 +207,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
         relatedEpisodes={[]}
       />
@@ -217,6 +222,7 @@ describe("EpisodeYouTubeWrapper", () => {
     render(
       <EpisodeYouTubeWrapper
         episode={mockEpisode}
+        transcriptParagraphs={mockParagraphs}
         episodeUrl="https://example.com/episodios/test-episode"
       />
     );
@@ -237,6 +243,7 @@ describe("EpisodeYouTubeWrapper", () => {
       return render(
         <EpisodeYouTubeWrapper
           episode={mockEpisode}
+          transcriptParagraphs={mockParagraphs}
           chapters={chapters}
           episodeUrl="https://example.com/episodios/test-episode"
         />
@@ -284,6 +291,7 @@ describe("EpisodeYouTubeWrapper", () => {
       const element = (
         <EpisodeYouTubeWrapper
           episode={mockEpisode}
+          transcriptParagraphs={mockParagraphs}
           chapters={chapters}
           episodeUrl="https://example.com/episodios/test-episode"
         />

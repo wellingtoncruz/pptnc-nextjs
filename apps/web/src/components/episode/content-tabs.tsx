@@ -3,15 +3,12 @@
 import { FileText, List, MessageSquareText } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import {
-  parseSrt,
-  groupSegmentsIntoParagraphsWithTimestamps,
-} from "@/lib/transcript";
-import { useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { TimestampLink } from "./timestamp-link";
 import { ChapterShareButton } from "./chapter-share-button";
 
 import type { Chapter } from "@/types";
+import type { TranscriptParagraph } from "@/lib/transcript";
 
 /**
  * Atributo que liga a recolha das abas (regra em `app/globals.css`).
@@ -31,8 +28,8 @@ const getServerSnapshot = () => false;
 export interface ContentTabsProps {
   /** Episode description */
   description?: string;
-  /** SRT formatted transcript content */
-  transcriptSrt?: string;
+  /** Parágrafos da transcrição, já limpos e montados no servidor (Story 33.2) */
+  transcriptParagraphs?: TranscriptParagraph[];
   /** Chapters/segments for the episode */
   chapters?: Chapter[];
   /** Episode ID for analytics tracking */
@@ -56,7 +53,7 @@ export interface ContentTabsProps {
  */
 export function ContentTabs({
   description,
-  transcriptSrt,
+  transcriptParagraphs = [],
   chapters = [],
   episodeId,
   episodeTitle,
@@ -68,12 +65,6 @@ export function ContentTabs({
   // Falso no servidor e na hidratação; verdadeiro depois dela e em toda montagem no navegador
   // (a remontagem pelo `?tab=` não passa pelo script em linha).
   const isClient = useSyncExternalStore(subscribeToNothing, getClientSnapshot, getServerSnapshot);
-
-  const transcriptParagraphs = useMemo(() => {
-    if (!transcriptSrt) return [];
-    const segments = parseSrt(transcriptSrt);
-    return groupSegmentsIntoParagraphsWithTimestamps(segments);
-  }, [transcriptSrt]);
 
   const hasDescription = Boolean(description);
   const hasChapters = chapters.length > 0;

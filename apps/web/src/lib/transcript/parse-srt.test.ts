@@ -4,7 +4,6 @@ import {
   parseSrt,
   formatTimestamp,
   parseSrtTimestamp,
-  groupSegmentsIntoParagraphs,
   groupSegmentsIntoParagraphsWithTimestamps,
   type TranscriptSegment,
 } from "./parse-srt";
@@ -130,51 +129,6 @@ describe("formatTimestamp", () => {
   it("handles large values correctly", () => {
     expect(formatTimestamp(7200)).toBe("120:00"); // 2 hours
     expect(formatTimestamp(5445.5)).toBe("90:45"); // 1h30m45.5s
-  });
-});
-
-describe("groupSegmentsIntoParagraphs", () => {
-  it("returns empty array for empty input", () => {
-    expect(groupSegmentsIntoParagraphs([])).toEqual([]);
-  });
-
-  it("groups segments by sentence ending punctuation", () => {
-    const segments: TranscriptSegment[] = [
-      { index: 1, startTime: 0, endTime: 5, text: "First sentence." },
-      { index: 2, startTime: 5, endTime: 10, text: "Second sentence." },
-    ];
-
-    const result = groupSegmentsIntoParagraphs(segments);
-
-    expect(result).toHaveLength(2);
-    expect(result[0]).toBe("First sentence.");
-    expect(result[1]).toBe("Second sentence.");
-  });
-
-  it("groups segments by time gaps greater than 3 seconds", () => {
-    const segments: TranscriptSegment[] = [
-      { index: 1, startTime: 0, endTime: 5, text: "Part one" },
-      { index: 2, startTime: 10, endTime: 15, text: "Part two after gap" },
-    ];
-
-    const result = groupSegmentsIntoParagraphs(segments);
-
-    expect(result).toHaveLength(2);
-    expect(result[0]).toBe("Part one");
-    expect(result[1]).toBe("Part two after gap");
-  });
-
-  it("joins continuous segments into single paragraph", () => {
-    const segments: TranscriptSegment[] = [
-      { index: 1, startTime: 0, endTime: 3, text: "This is" },
-      { index: 2, startTime: 3, endTime: 6, text: "a continuous" },
-      { index: 3, startTime: 6, endTime: 9, text: "sentence." },
-    ];
-
-    const result = groupSegmentsIntoParagraphs(segments);
-
-    expect(result).toHaveLength(1);
-    expect(result[0]).toBe("This is a continuous sentence.");
   });
 });
 
