@@ -78,7 +78,7 @@ describe("app/temas/[slug]", () => {
     const metadata = await generateMetadata(props("inteligencia-artificial"));
 
     expect(metadata.robots).toEqual({ index: true, follow: true });
-    expect(metadata.title).toBe("Episódios sobre Inteligência Artificial");
+    expect(metadata.title).toBe("Episódios de Podcast sobre Inteligência Artificial");
     expect(metadata.description).toContain("3 episódios");
     expect(metadata.description).toContain("Inteligência Artificial");
     expect(metadata.alternates?.canonical).toBe(
