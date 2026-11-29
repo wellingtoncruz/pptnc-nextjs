@@ -96,6 +96,36 @@ describe('PromptsSchema — news group (Epic 18)', () => {
       expect(result.data.news?.news_image?.description).toBe('Image desc')
     }
   })
+  // Story 33.3 — site group
+  it('parses without site group (backward-compatible)', () => {
+    const result = PromptsSchema.safeParse(basePrompts)
+    expect(result.success).toBe(true)
+    if (result.success) {
+      expect(result.data.site).toBeUndefined()
+    }
+  })
+
+  it('parses with site group containing site_package', () => {
+    const result = PromptsSchema.safeParse({
+      ...basePrompts,
+      site: {
+        site_package: { description: 'Site desc', expectedOutput: 'Site out' },
+      },
+    })
+    expect(result.success).toBe(true)
+    if (result.success) {
+      expect(result.data.site?.site_package?.description).toBe('Site desc')
+      expect(result.data.site?.site_package?.expectedOutput).toBe('Site out')
+    }
+  })
+
+  it('parses with empty site group', () => {
+    const result = PromptsSchema.safeParse({ ...basePrompts, site: {} })
+    expect(result.success).toBe(true)
+    if (result.success) {
+      expect(result.data.site?.site_package).toBeUndefined()
+    }
+  })
 })
 
 // Story 18.11 — LlmConfigSchema

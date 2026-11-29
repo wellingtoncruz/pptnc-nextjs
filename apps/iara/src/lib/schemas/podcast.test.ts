@@ -824,6 +824,10 @@ describe('DEFAULT_PROMPTS', () => {
     expect(DEFAULT_PROMPTS.reel.tags).toBeDefined()
   })
 
+  it('site has site_package with empty default (Story 33.3)', () => {
+    expect(DEFAULT_PROMPTS.site.site_package).toEqual({ description: '', expectedOutput: '' })
+  })
+
   it('validates against PromptsSchema', () => {
     expect(() => PromptsSchema.parse(DEFAULT_PROMPTS)).not.toThrow()
   })

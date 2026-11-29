@@ -362,10 +362,11 @@ describe('SettingsPageClient', () => {
     render(<SettingsPageClient podcast={podcastWithNews} />)
 
     expect(screen.getByText('Prompts por Recurso')).toBeInTheDocument()
-    expect(screen.getByText('Prompts de recursos como Notícias')).toBeInTheDocument()
+    expect(screen.getByText('Prompts de recursos como Notícias e Site')).toBeInTheDocument()
   })
 
-  it('hides "Prompts por Recurso" section when news feature is disabled', () => {
+  it('keeps "Prompts por Recurso" with only the Site group when news feature is disabled (Story 33.3)', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const podcastNoNews = {
       ...mockPodcast,
       features: { editorial: true, news: false, includeLivestreams: false, socialMedia: false, adwords: false, newsletter: false, llmDebugMode: false },
@@ -373,7 +374,60 @@ describe('SettingsPageClient', () => {
 
     render(<SettingsPageClient podcast={podcastNoNews} />)
 
-    expect(screen.queryByText('Prompts por Recurso')).not.toBeInTheDocument()
+    expect(screen.getByText('Prompts por Recurso')).toBeInTheDocument()
+    await user.click(screen.getByText('Prompts por Recurso'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Texto do episódio')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Notícias')).not.toBeInTheDocument()
+    expect(screen.queryByText('Redação Rede Social')).not.toBeInTheDocument()
+  })
+
+  // Story 33.3 — Site group
+  it('shows "Site" group with "Texto do episódio" inside "Prompts por Recurso"', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+
+    render(<SettingsPageClient podcast={mockPodcast} />)
+
+    await user.click(screen.getByText('Prompts por Recurso'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Site')).toBeInTheDocument()
+      expect(screen.getByText('Texto do episódio')).toBeInTheDocument()
+    })
+  })
+
+  it('saves the site prompt at prompts.site.site_package', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+
+    render(<SettingsPageClient podcast={mockPodcast} />)
+
+    await user.click(screen.getByText('Prompts por Recurso'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Texto do episódio')).toBeInTheDocument()
+    })
+
+    const siteTextarea = document.getElementById('site-site_package-description') as HTMLTextAreaElement
+    await user.clear(siteTextarea)
+    await user.type(siteTextarea, 'Site prompt')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/api/podcast',
+        expect.objectContaining({ method: 'PATCH' })
+      )
+    })
+
+    const fetchCall = vi.mocked(global.fetch).mock.calls[0]
+    const body = JSON.parse(fetchCall[1]?.body as string)
+    expect(body.prompts.site.site_package.description).toBe('Site prompt')
+    expect(body.prompts.site.site_package).toHaveProperty('expectedOutput')
   })
 
   it('shows "Prompts por Recurso" section when features is undefined (news defaults to true)', () => {
