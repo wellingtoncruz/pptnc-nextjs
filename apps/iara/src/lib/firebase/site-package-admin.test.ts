@@ -1,10 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockDocGet = vi.fn()
+// Escritas passam por transação: tx.get lê o mesmo mock de get; tx.update grava aqui.
 const mockDocUpdate = vi.fn()
+const mockRef = {
+  get: mockDocGet,
+  update: vi.fn(),
+  firestore: {
+    runTransaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        get: () => mockDocGet(),
+        update: (_ref: unknown, data: unknown) => mockDocUpdate(data),
+      }),
+  },
+}
 
 vi.mock('./video-doc-ref', () => ({
-  getVideoDocRef: vi.fn(() => ({ get: mockDocGet, update: mockDocUpdate })),
+  getVideoDocRef: vi.fn(() => mockRef),
 }))
 
 vi.mock('@/lib/logger', () => ({
@@ -17,7 +29,13 @@ vi.mock('firebase-admin/firestore', () => ({
   },
 }))
 
-import { getSitePackage, patchSitePackageFields, saveGeneratedSitePackage } from './site-package-admin'
+import {
+  getSitePackage,
+  markSitePackageReviewed,
+  patchSitePackageFields,
+  saveGeneratedSitePackage,
+  SitePackageStateError,
+} from './site-package-admin'
 
 const timestamp = { toDate: () => new Date('2026-11-28T10:00:00Z') }
 const keyPoints = [60, 120, 180, 240, 300].map((time, i) => ({ time, text: `Ponto ${i + 1}` }))
@@ -49,7 +67,16 @@ describe('getSitePackage', () => {
 })
 
 describe('saveGeneratedSitePackage', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ title: 'Ep' }) })
+  })
+
+  it('devolve o estado anterior (null sem pacote; reviewed quando era Revisado)', async () => {
+    await expect(saveGeneratedSitePackage('v1', content)).resolves.toEqual({ previousStatus: null })
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ sitePackage: { status: 'reviewed' } }) })
+    await expect(saveGeneratedSitePackage('v1', content)).resolves.toEqual({ previousStatus: 'reviewed' })
+  })
 
   it('substitui o pacote inteiro como draft, com generatedAt e sem reviewedAt', async () => {
     await saveGeneratedSitePackage('v1', content)
@@ -83,7 +110,25 @@ describe('saveGeneratedSitePackage', () => {
 })
 
 describe('patchSitePackageFields', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ sitePackage: { status: 'draft' } }) })
+  })
+
+  it('recusa pacote Revisado sem gravar (story 33.5)', async () => {
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ sitePackage: { status: 'reviewed' } }) })
+    const error = await patchSitePackageFields('v1', { summary: 'X' }).catch((e) => e)
+    expect(error).toBeInstanceOf(SitePackageStateError)
+    expect(error.code).toBe('NOT_DRAFT')
+    expect(mockDocUpdate).not.toHaveBeenCalled()
+  })
+
+  it('recusa episódio sem pacote', async () => {
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({}) })
+    const error = await patchSitePackageFields('v1', { summary: 'X' }).catch((e) => e)
+    expect(error.code).toBe('NOT_FOUND')
+    expect(mockDocUpdate).not.toHaveBeenCalled()
+  })
 
   it('grava só os campos informados, por caminho com ponto', async () => {
     await patchSitePackageFields('v1', { summary: 'Novo resumo' })
@@ -97,6 +142,42 @@ describe('patchSitePackageFields', () => {
 
   it('rejeita pontos fora da regra', async () => {
     await expect(patchSitePackageFields('v1', { keyPoints: keyPoints.slice(0, 2) })).rejects.toThrow()
+    expect(mockDocUpdate).not.toHaveBeenCalled()
+  })
+})
+
+describe('markSitePackageReviewed', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ sitePackage: { status: 'draft' } }) })
+  })
+
+  it('grava o conteúdo, reviewed e reviewedAt numa escrita só, sem tocar generatedAt nem o vídeo', async () => {
+    await markSitePackageReviewed('v1', content)
+    expect(mockDocUpdate).toHaveBeenCalledTimes(1)
+    expect(mockDocUpdate).toHaveBeenCalledWith({
+      'sitePackage.summary': 'Resumo',
+      'sitePackage.keyPoints': keyPoints,
+      'sitePackage.guestsText': 'Convidados',
+      'sitePackage.status': 'reviewed',
+      'sitePackage.reviewedAt': 'MOCK_SERVER_TIMESTAMP',
+    })
+  })
+
+  it('aceita nova revisão de um Revisado', async () => {
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ sitePackage: { status: 'reviewed' } }) })
+    await markSitePackageReviewed('v1', content)
+    expect(mockDocUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('recusa episódio sem pacote', async () => {
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({}) })
+    await expect(markSitePackageReviewed('v1', content)).rejects.toBeInstanceOf(SitePackageStateError)
+    expect(mockDocUpdate).not.toHaveBeenCalled()
+  })
+
+  it('rejeita conteúdo inválido sem gravar', async () => {
+    await expect(markSitePackageReviewed('v1', { ...content, guestsText: '' })).rejects.toThrow()
     expect(mockDocUpdate).not.toHaveBeenCalled()
   })
 })

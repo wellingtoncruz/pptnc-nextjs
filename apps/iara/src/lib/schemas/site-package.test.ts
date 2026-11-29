@@ -4,6 +4,9 @@ import { ZodError } from 'zod'
 import {
   parseKeyPointTime,
   parseSitePackageLLMResponse,
+  SITE_PACKAGE_MAX_TEXT_LENGTH,
+  sitePackageEditSchema,
+  sitePackagePatchSchema,
   SitePackageSchema,
 } from './site-package'
 
@@ -152,5 +155,74 @@ describe('SitePackageSchema', () => {
     const keyPoints = [...base.keyPoints]
     keyPoints[0] = { time: -1, text: 'Ponto' }
     expect(SitePackageSchema.safeParse({ ...base, keyPoints }).success).toBe(false)
+  })
+})
+
+describe('sitePackageEditSchema (story 33.5)', () => {
+  const content = (times: number[], overrides: Record<string, unknown> = {}) => ({
+    summary: 'Resumo',
+    keyPoints: times.map((time, i) => ({ time, text: `Ponto ${i + 1}` })),
+    guestsText: 'Convidados',
+    ...overrides,
+  })
+
+  it('aceita o pacote válido e ordena os pontos pelo minuto', () => {
+    const parsed = sitePackageEditSchema(3600).parse(content([600, 60, 1800, 1200, 2400]))
+    expect(parsed.keyPoints.map((p) => p.time)).toEqual([60, 600, 1200, 1800, 2400])
+  })
+
+  it('aponta o minuto fora da duração', () => {
+    const result = sitePackageEditSchema(3600).safeParse(content([60, 600, 1200, 1800, 3601]))
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0].path).toEqual(['keyPoints', 4, 'time'])
+  })
+
+  it('rejeita 4 pontos e parte vazia', () => {
+    expect(sitePackageEditSchema(3600).safeParse(content([60, 600, 1200, 1800])).success).toBe(false)
+    expect(sitePackageEditSchema(3600).safeParse(content([60, 600, 1200, 1800, 2400], { summary: '  ' })).success).toBe(false)
+  })
+
+  it('rejeita texto acima do limite', () => {
+    const huge = 'x'.repeat(SITE_PACKAGE_MAX_TEXT_LENGTH + 1)
+    expect(sitePackageEditSchema(3600).safeParse(content([60, 600, 1200, 1800, 2400], { guestsText: huge })).success).toBe(false)
+  })
+})
+
+describe('limite de tamanho só na edição', () => {
+  const huge = 'x'.repeat(SITE_PACKAGE_MAX_TEXT_LENGTH + 1)
+  const keyPoints = [60, 120, 180, 240, 300].map((time) => ({ time, text: 'P' }))
+
+  it('a leitura do pacote gravado aceita texto acima do limite', () => {
+    const parsed = SitePackageSchema.safeParse({
+      status: 'draft',
+      summary: huge,
+      keyPoints,
+      guestsText: 'Conv',
+      generatedAt: timestamp,
+    })
+    expect(parsed.success).toBe(true)
+  })
+
+  it('a saída do LLM aceita texto acima do limite', () => {
+    expect(() => parseSitePackageLLMResponse(llmResponse({ summary: huge }), 3600)).not.toThrow()
+  })
+
+  it('o PATCH rejeita texto acima do limite', () => {
+    expect(sitePackagePatchSchema(3600).safeParse({ summary: huge }).success).toBe(false)
+  })
+})
+
+describe('sitePackagePatchSchema (story 33.5)', () => {
+  it('aceita subconjunto das três partes', () => {
+    expect(sitePackagePatchSchema(3600).parse({ summary: 'Novo' })).toEqual({ summary: 'Novo' })
+  })
+
+  it('rejeita campo fora das três partes', () => {
+    expect(sitePackagePatchSchema(3600).safeParse({ summary: 'Novo', status: 'reviewed' }).success).toBe(false)
+  })
+
+  it('confere a duração dos pontos', () => {
+    const keyPoints = [60, 120, 180, 240, 4000].map((time) => ({ time, text: 'P' }))
+    expect(sitePackagePatchSchema(3600).safeParse({ keyPoints }).success).toBe(false)
   })
 })

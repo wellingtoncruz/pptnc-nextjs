@@ -19,6 +19,13 @@ export const SITE_PACKAGE_MAX_KEY_POINTS = 7
 
 export const SitePackageStatusSchema = z.enum(['draft', 'reviewed'])
 
+/**
+ * Limite de tamanho de cada texto editado pelo produtor (resumo, convidados,
+ * cada ponto). Vale só para a edição (PATCH e revisão), como o limite da rota
+ * da newsletter; leitura do pacote gravado e saída do LLM não têm limite.
+ */
+export const SITE_PACKAGE_MAX_TEXT_LENGTH = 50_000
+
 const NonEmptyTextSchema = z.string().trim().min(1, 'Campo vazio')
 
 /** Ponto principal: instante (em segundos) e a frase. */
@@ -38,6 +45,64 @@ export const SitePackageContentSchema = z.object({
   keyPoints: KeyPointsSchema,
   guestsText: NonEmptyTextSchema,
 })
+
+const EditTextSchema = NonEmptyTextSchema.max(
+  SITE_PACKAGE_MAX_TEXT_LENGTH,
+  `Texto acima de ${SITE_PACKAGE_MAX_TEXT_LENGTH} caracteres`
+)
+
+/** Conteúdo editado pelo produtor: as regras do conteúdo mais o limite de tamanho. */
+const SitePackageEditContentSchema = z.object({
+  summary: EditTextSchema,
+  keyPoints: z
+    .array(SitePackageKeyPointSchema.extend({ text: EditTextSchema }))
+    .min(SITE_PACKAGE_MIN_KEY_POINTS, `Devem ser de ${SITE_PACKAGE_MIN_KEY_POINTS} a ${SITE_PACKAGE_MAX_KEY_POINTS} pontos principais`)
+    .max(SITE_PACKAGE_MAX_KEY_POINTS, `Devem ser de ${SITE_PACKAGE_MIN_KEY_POINTS} a ${SITE_PACKAGE_MAX_KEY_POINTS} pontos principais`),
+  guestsText: EditTextSchema,
+})
+
+/** Aponta os pontos com minuto além da duração do episódio. */
+function refineKeyPointsWithinDuration(
+  keyPoints: { time: number }[] | undefined,
+  durationSeconds: number,
+  ctx: z.RefinementCtx
+): void {
+  keyPoints?.forEach((point, index) => {
+    if (point.time > durationSeconds) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['keyPoints', index, 'time'],
+        message: 'Minuto fora da duração do episódio',
+      })
+    }
+  })
+}
+
+/**
+ * Conteúdo completo editado pelo produtor (story 33.5): as regras do schema e
+ * o minuto de cada ponto dentro da duração. Os pontos saem ordenados pelo minuto.
+ */
+export function sitePackageEditSchema(durationSeconds: number) {
+  return SitePackageEditContentSchema.superRefine((data, ctx) =>
+    refineKeyPointsWithinDuration(data.keyPoints, durationSeconds, ctx)
+  ).transform((data) => ({
+    ...data,
+    keyPoints: [...data.keyPoints].sort((a, b) => a.time - b.time),
+  }))
+}
+
+/**
+ * Edição parcial (guarda automática do Rascunho): qualquer subconjunto das três
+ * partes, cada uma com as regras do schema e a duração. Os pontos saem ordenados.
+ */
+export function sitePackagePatchSchema(durationSeconds: number) {
+  return SitePackageEditContentSchema.partial()
+    .strict()
+    .superRefine((data, ctx) => refineKeyPointsWithinDuration(data.keyPoints, durationSeconds, ctx))
+    .transform((data) =>
+      data.keyPoints ? { ...data, keyPoints: [...data.keyPoints].sort((a, b) => a.time - b.time) } : data
+    )
+}
 
 /** Pacote como gravado no documento do episódio. */
 export const SitePackageSchema = SitePackageContentSchema.extend({

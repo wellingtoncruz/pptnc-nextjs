@@ -171,4 +171,113 @@ describe('useSitePackage', () => {
     await waitFor(() => expect(result.current.sitePackage).toEqual(draftPackage))
     expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
   })
+
+  describe('story 33.5: revisão e aviso ao site', () => {
+    const content = { summary: 'Resumo editado', keyPoints, guestsText: 'Convidados' }
+    const reviewedPackage = { ...draftPackage, ...content, status: 'reviewed', reviewedAt: '2026-11-29T10:00:00.000Z' }
+
+    async function loaded(onGenerated?: () => void) {
+      mockFetch.mockResolvedValueOnce(okJson(draftPackage))
+      const hook = renderHook(() => useSitePackage('video-1', { onGenerated }))
+      await waitFor(() => expect(hook.result.current.isLoading).toBe(false))
+      return hook
+    }
+
+    it('saveDraft faz PATCH das três partes', async () => {
+      const { result } = await loaded()
+      mockFetch.mockResolvedValueOnce(okJson({ updatedAt: 'x' }))
+      await act(async () => {
+        await result.current.saveDraft(content)
+      })
+      expect(mockFetch).toHaveBeenLastCalledWith('/api/videos/video-1/site-package', expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify(content),
+      }))
+    })
+
+    it('saveDraft lança a mensagem do servidor na falha', async () => {
+      const { result } = await loaded()
+      mockFetch.mockResolvedValueOnce({ ok: false, json: () => Promise.resolve({ error: { message: 'já revisado' } }) })
+      await expect(result.current.saveDraft(content)).rejects.toThrow('já revisado')
+    })
+
+    it('saveReview grava, atualiza o pacote, mostra "Site atualizado" e recarrega a lista', async () => {
+      const onGenerated = vi.fn()
+      const { result } = await loaded(onGenerated)
+      mockFetch.mockResolvedValueOnce(okJson({ package: reviewedPackage, notify: { ok: true } }))
+
+      let outcome
+      await act(async () => {
+        outcome = await result.current.saveReview(content)
+      })
+
+      expect(outcome).toEqual({ ok: true })
+      expect(mockFetch).toHaveBeenLastCalledWith('/api/videos/video-1/site-package/review', expect.objectContaining({ method: 'POST' }))
+      expect(result.current.sitePackage).toEqual(reviewedPackage)
+      expect(result.current.notify).toEqual({ status: 'ok', source: 'review' })
+      expect(onGenerated).toHaveBeenCalledTimes(1)
+    })
+
+    it('aviso que falha: pacote Revisado, erro à vista e "Tentar de novo" refaz só o aviso', async () => {
+      const { result } = await loaded()
+      mockFetch.mockResolvedValueOnce(okJson({
+        package: reviewedPackage,
+        notify: { ok: false, code: 'HTTP_ERROR', message: 'o site respondeu 500' },
+      }))
+      await act(async () => {
+        await result.current.saveReview(content)
+      })
+      expect(result.current.sitePackage?.status).toBe('reviewed')
+      expect(result.current.notify).toEqual({ status: 'error', source: 'review', message: 'o site respondeu 500' })
+
+      mockFetch.mockResolvedValueOnce(okJson({ notify: { ok: true } }))
+      await act(async () => {
+        await result.current.retryNotify()
+      })
+      expect(mockFetch).toHaveBeenLastCalledWith('/api/videos/video-1/site-package/notify', { method: 'POST' })
+      expect(result.current.notify).toEqual({ status: 'ok', source: 'review' })
+    })
+
+    it('resposta com package nulo: relê o pacote pelo GET', async () => {
+      const { result } = await loaded()
+      mockFetch
+        .mockResolvedValueOnce(okJson({ package: null, notify: { ok: true } }))
+        .mockResolvedValueOnce(okJson(reviewedPackage))
+      await act(async () => {
+        await result.current.saveReview(content)
+      })
+      expect(mockFetch).toHaveBeenLastCalledWith('/api/videos/video-1/site-package', expect.anything())
+      expect(result.current.sitePackage).toEqual(reviewedPackage)
+      expect(result.current.notify).toEqual({ status: 'ok', source: 'review' })
+    })
+
+    it('gravação recusada: devolve a mensagem e não muda o pacote', async () => {
+      const { result } = await loaded()
+      mockFetch.mockResolvedValueOnce({ ok: false, json: () => Promise.resolve({ error: { message: 'Texto do site inválido' } }) })
+      let outcome
+      await act(async () => {
+        outcome = await result.current.saveReview(content)
+      })
+      expect(outcome).toEqual({ ok: false, message: 'Texto do site inválido' })
+      expect(result.current.sitePackage).toEqual(draftPackage)
+      expect(result.current.notify).toEqual({ status: 'idle' })
+    })
+
+    it('regerar um Revisado: o resultado do aviso vem do job', async () => {
+      const { result } = await loaded()
+      mockRunAsyncJob.mockResolvedValueOnce({
+        summary: 'x',
+        siteNotify: { ok: false, code: 'NOT_CONFIGURED', message: 'aviso ao site não configurado' },
+      })
+      mockFetch.mockResolvedValueOnce(okJson(draftPackage))
+      await act(async () => {
+        await result.current.generate()
+      })
+      expect(result.current.notify).toEqual({
+        status: 'error',
+        source: 'regenerate',
+        message: 'aviso ao site não configurado',
+      })
+    })
+  })
 })

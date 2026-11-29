@@ -3,8 +3,13 @@
  *
  * - `getSitePackage()`: lê o campo `sitePackage` do documento do vídeo.
  * - `saveGeneratedSitePackage()`: grava a geração (sobrescreve o pacote inteiro,
- *   volta para `draft`, nova `generatedAt`, remove `reviewedAt`).
- * - `patchSitePackageFields()`: edita campos do conteúdo por caminho com ponto.
+ *   volta para `draft`, nova `generatedAt`, remove `reviewedAt`) e devolve o
+ *   estado anterior (story 33.5: regerar um Revisado avisa o site).
+ * - `patchSitePackageFields()`: guarda edições de um Rascunho, por caminho com
+ *   ponto. Recusa pacote Revisado (story 33.5: alteração do Revisado só chega
+ *   ao banco pelo "Salvar revisão").
+ * - `markSitePackageReviewed()`: grava o conteúdo editado e passa a Revisado,
+ *   com `reviewedAt`, numa escrita só.
  *
  * Nenhuma das funções toca `status` nem `updatedAt` do vídeo.
  *
@@ -16,7 +21,7 @@ import { FieldValue } from 'firebase-admin/firestore'
 
 import { log } from '@/lib/logger'
 import { SitePackageContentSchema, SitePackageSchema } from '@/lib/schemas/site-package'
-import type { SitePackage, SitePackageContent } from '@/types/site-package'
+import type { SitePackage, SitePackageContent, SitePackageStatus } from '@/types/site-package'
 
 import { getVideoDocRef } from './video-doc-ref'
 
@@ -50,38 +55,69 @@ export async function getSitePackage(videoId: string): Promise<SitePackage | nul
   return parsed.data
 }
 
+/** Estado do pacote que impede a operação pedida. */
+export class SitePackageStateError extends Error {
+  constructor(
+    public readonly code: 'NOT_FOUND' | 'NOT_DRAFT',
+    message: string
+  ) {
+    super(message)
+    this.name = 'SitePackageStateError'
+  }
+}
+
+function readStatus(raw: unknown): SitePackageStatus | null {
+  if (!raw || typeof raw !== 'object') return null
+  const status = (raw as { status?: unknown }).status
+  return status === 'draft' || status === 'reviewed' ? status : null
+}
+
 /**
  * Grava o resultado de uma geração.
  *
  * Substitui o campo `sitePackage` inteiro (gerar de novo sobrescreve): o pacote
  * fica `draft`, com `generatedAt` do servidor, e o `reviewedAt` anterior some.
+ *
+ * @returns o estado do pacote antes da gravação (`null` = não havia pacote).
  */
 export async function saveGeneratedSitePackage(
   videoId: string,
   content: SitePackageContent
-): Promise<void> {
+): Promise<{ previousStatus: SitePackageStatus | null }> {
   const validated = SitePackageContentSchema.parse(content)
+  const ref = getVideoDocRef(videoId)
 
-  await getVideoDocRef(videoId).update({
-    sitePackage: {
-      status: 'draft',
-      summary: validated.summary,
-      keyPoints: validated.keyPoints,
-      guestsText: validated.guestsText,
-      generatedAt: FieldValue.serverTimestamp(),
-    },
+  const previousStatus = await ref.firestore.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref)
+    const previous = readStatus(snapshot.data()?.sitePackage)
+    tx.update(ref, {
+      sitePackage: {
+        status: 'draft',
+        summary: validated.summary,
+        keyPoints: validated.keyPoints,
+        guestsText: validated.guestsText,
+        generatedAt: FieldValue.serverTimestamp(),
+      },
+    })
+    return previous
   })
 
   log('INFO', 'Site package generated and saved', {
     videoId,
     keyPoints: validated.keyPoints.length,
+    previousStatus,
   })
+
+  return { previousStatus }
 }
 
 /**
- * Edita campos do conteúdo do pacote, por caminho com ponto.
+ * Guarda edições do conteúdo de um Rascunho, por caminho com ponto.
  *
  * Não altera `status`, `generatedAt` nem `reviewedAt` do pacote.
+ *
+ * @throws SitePackageStateError `NOT_FOUND` sem pacote; `NOT_DRAFT` se o pacote
+ *   já está Revisado (a alteração do Revisado só entra pelo "Salvar revisão").
  */
 export async function patchSitePackageFields(
   videoId: string,
@@ -98,6 +134,50 @@ export async function patchSitePackageFields(
 
   if (Object.keys(update).length === 0) return
 
-  await getVideoDocRef(videoId).update(update)
+  const ref = getVideoDocRef(videoId)
+  await ref.firestore.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref)
+    const status = readStatus(snapshot.data()?.sitePackage)
+    if (!status) {
+      throw new SitePackageStateError('NOT_FOUND', 'Episódio sem texto do site')
+    }
+    if (status !== 'draft') {
+      throw new SitePackageStateError('NOT_DRAFT', 'O texto já está Revisado: use "Salvar revisão"')
+    }
+    tx.update(ref, update)
+  })
+
   log('INFO', 'Site package fields patched', { videoId, fields: Object.keys(update) })
+}
+
+/**
+ * Grava o conteúdo editado e passa o pacote a Revisado, com `reviewedAt` do
+ * servidor, numa escrita só: se a gravação falhar, o estado não muda.
+ *
+ * Mantém `generatedAt`. Vale para Rascunho e para Revisado (nova revisão).
+ *
+ * @throws SitePackageStateError `NOT_FOUND` sem pacote.
+ */
+export async function markSitePackageReviewed(
+  videoId: string,
+  content: SitePackageContent
+): Promise<void> {
+  const validated = SitePackageContentSchema.parse(content)
+  const ref = getVideoDocRef(videoId)
+
+  await ref.firestore.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref)
+    if (!readStatus(snapshot.data()?.sitePackage)) {
+      throw new SitePackageStateError('NOT_FOUND', 'Episódio sem texto do site')
+    }
+    tx.update(ref, {
+      'sitePackage.summary': validated.summary,
+      'sitePackage.keyPoints': validated.keyPoints,
+      'sitePackage.guestsText': validated.guestsText,
+      'sitePackage.status': 'reviewed',
+      'sitePackage.reviewedAt': FieldValue.serverTimestamp(),
+    })
+  })
+
+  log('INFO', 'Site package reviewed', { videoId, keyPoints: validated.keyPoints.length })
 }

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { render, screen, within } from '@/test-utils'
+import { act, render, screen, waitFor, within } from '@/test-utils'
 import userEvent from '@testing-library/user-event'
 
 import type { SitePackageView } from '@/hooks/use-site-package'
@@ -8,19 +8,31 @@ import type { VideoSummary } from '@/types/video'
 
 const mockGenerate = vi.fn()
 const mockRetry = vi.fn()
+const mockSaveDraft = vi.fn()
+const mockSaveReview = vi.fn()
+const mockRetryNotify = vi.fn()
 const hookState: {
   sitePackage: SitePackageView | null
   isLoading: boolean
   isGenerating: boolean
   error: string | null
   failedAction: 'load' | 'generate' | null
-} = { sitePackage: null, isLoading: false, isGenerating: false, error: null, failedAction: null }
+  isReviewing: boolean
+} = { sitePackage: null, isLoading: false, isGenerating: false, error: null, failedAction: null, isReviewing: false }
 const mockUseSitePackage = vi.fn()
 
 vi.mock('@/hooks/use-site-package', () => ({
   useSitePackage: (...args: unknown[]) => {
     mockUseSitePackage(...args)
-    return { ...hookState, generate: mockGenerate, retry: mockRetry }
+    return {
+      ...hookState,
+      generate: mockGenerate,
+      retry: mockRetry,
+      saveDraft: mockSaveDraft,
+      saveReview: mockSaveReview,
+      notify: { status: 'idle' },
+      retryNotify: mockRetryNotify,
+    }
   },
 }))
 
@@ -49,7 +61,7 @@ const video = (overrides: Partial<VideoSummary> = {}): VideoSummary => ({
 describe('SiteWorkPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    Object.assign(hookState, { sitePackage: null, isLoading: false, isGenerating: false, error: null, failedAction: null })
+    Object.assign(hookState, { sitePackage: null, isLoading: false, isGenerating: false, error: null, failedAction: null, isReviewing: false })
   })
 
   it('passa o videoId e o onGenerated para o hook', () => {
@@ -103,11 +115,80 @@ describe('SiteWorkPanel', () => {
 
     expect(screen.getByTestId('site-package-badge')).toHaveTextContent('rascunho')
     expect(screen.getByText(/^Gerado em /)).toBeInTheDocument()
-    expect(screen.getByText('O resumo do episódio.')).toBeInTheDocument()
-    expect(screen.getByText('Sobre a convidada.')).toBeInTheDocument()
-    expect(screen.getByText('01:05')).toBeInTheDocument()
-    expect(screen.getByText('1:02:18')).toBeInTheDocument()
-    expect(screen.getByText('Ponto 5')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('O resumo do episódio.')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Sobre a convidada.')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('01:05')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('1:02:18')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Ponto 5')).toBeInTheDocument()
+  })
+
+  it('story 33.5: Rascunho abre no editor, com "Salvar revisão" no cabeçalho', () => {
+    hookState.sitePackage = pkg()
+    render(<SiteWorkPanel videoId="ep-1" video={video()} />)
+
+    expect(screen.getByTestId('site-package-editor')).toBeInTheDocument()
+    expect(within(screen.getByTestId('site-work-actions')).getByRole('button', { name: 'Salvar revisão' })).toBeInTheDocument()
+  })
+
+  it('story 33.5: Revisado também abre no editor', () => {
+    hookState.sitePackage = pkg({ status: 'reviewed', reviewedAt: '2026-11-21T19:45:00.000Z' })
+    render(<SiteWorkPanel videoId="ep-1" video={video()} />)
+
+    expect(screen.getByTestId('site-package-editor')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Salvar revisão' })).toBeInTheDocument()
+  })
+
+  it('story 33.5: "Regerar" desabilitado durante a revisão', () => {
+    hookState.sitePackage = pkg()
+    hookState.isReviewing = true
+    render(<SiteWorkPanel videoId="ep-1" video={video()} />)
+    expect(screen.getByRole('button', { name: 'Regerar' })).toBeDisabled()
+  })
+
+  it('story 33.5: editar um Revisado avisa onDirtyChange(true), pelo editor real', async () => {
+    const user = userEvent.setup()
+    const onDirtyChange = vi.fn()
+    hookState.sitePackage = pkg({ status: 'reviewed', reviewedAt: '2026-11-21T19:45:00.000Z' })
+    render(<SiteWorkPanel videoId="ep-1" video={video()} onDirtyChange={onDirtyChange} />)
+
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false, undefined)
+    await user.type(screen.getByLabelText(/^Resumo/), ' editado')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true, undefined)
+  })
+
+  it('story 33.5: "Regerar" desabilitado com guarda automática pendente ou em andamento no Rascunho', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      let finishSave: () => void = () => {}
+      mockSaveDraft.mockImplementation(() => new Promise<void>((resolve) => { finishSave = resolve }))
+      hookState.sitePackage = pkg()
+      render(<SiteWorkPanel videoId="ep-1" video={video()} />)
+
+      const regenerate = screen.getByRole('button', { name: 'Regerar' })
+      expect(regenerate).toBeEnabled()
+
+      await user.type(screen.getByLabelText(/^Resumo/), ' x')
+      expect(regenerate).toBeDisabled() // pendente (debounce)
+
+      await act(async () => {
+        vi.advanceTimersByTime(1600)
+      })
+      expect(mockSaveDraft).toHaveBeenCalledTimes(1)
+      expect(regenerate).toBeDisabled() // em andamento
+
+      await act(async () => {
+        finishSave()
+      })
+      await waitFor(() => expect(regenerate).toBeEnabled())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('story 33.5: episódio Novo não mostra "Salvar revisão"', () => {
+    render(<SiteWorkPanel videoId="ep-1" video={video()} />)
+    expect(screen.queryByRole('button', { name: 'Salvar revisão' })).not.toBeInTheDocument()
   })
 
   it('Regerar em Rascunho pede confirmação com o texto do Rascunho e gera ao confirmar', async () => {
@@ -154,8 +235,8 @@ describe('SiteWorkPanel', () => {
     render(<SiteWorkPanel videoId="ep-1" video={video()} />)
 
     expect(screen.getByTestId('site-work-error')).toHaveTextContent('Limite do provedor')
-    expect(screen.getByText('O resumo do episódio.')).toBeInTheDocument()
-    expect(screen.getByText('Sobre a convidada.')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('O resumo do episódio.')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Sobre a convidada.')).toBeInTheDocument()
   })
 
   it('Regerar que falhou: "Tentar novamente" passa pela confirmação antes de gerar', async () => {

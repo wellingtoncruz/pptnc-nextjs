@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import type { VideoSummary } from '@/types/video'
 
 const mockPush = vi.fn()
+const mockFlush = vi.fn()
 let mockSearchParams = new URLSearchParams()
 vi.mock('next/navigation', () => ({
   useSearchParams: () => mockSearchParams,
@@ -36,15 +37,25 @@ vi.mock('@/contexts', () => ({
 }))
 
 vi.mock('./site-work-panel', () => ({
-  SiteWorkPanel: ({ videoId, onGenerated }: { videoId: string; onGenerated?: () => void }) => (
+  SiteWorkPanel: ({
+    videoId,
+    onGenerated,
+    onDirtyChange,
+  }: {
+    videoId: string
+    onGenerated?: () => void
+    onDirtyChange?: (dirty: boolean, flush?: () => Promise<void>) => void
+  }) => (
     <div data-testid="site-work-panel">
       SiteWorkPanel {videoId}
       <button onClick={onGenerated}>gerou</button>
+      <button onClick={() => onDirtyChange?.(true)}>editou</button>
+      <button onClick={() => onDirtyChange?.(true, mockFlush)}>editou-rascunho-valido</button>
     </div>
   ),
 }))
 
-import { SiteLayout } from './site-layout'
+import { SiteLayout, UNSAVED_CHANGES_CONFIRM } from './site-layout'
 
 const episode = (id: string, overrides: Partial<VideoSummary> = {}): VideoSummary => ({
   id,
@@ -119,5 +130,78 @@ describe('SiteLayout', () => {
     render(<SiteLayout />)
 
     expect(screen.getAllByTestId('site-package-badge').map((b) => b.textContent)).toEqual(['novo', 'rascunho'])
+  })
+
+  describe('story 33.5', () => {
+    it('trocar de episódio com alteração não gravada pede confirmação; cancelar fica', async () => {
+      const user = userEvent.setup()
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      mockSearchParams = new URLSearchParams('view=site&selected=ep-2')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('button', { name: 'editou' }))
+      await user.click(screen.getByRole('option', { name: 'Episódio ep-1' }))
+
+      expect(confirm).toHaveBeenCalledWith(UNSAVED_CHANGES_CONFIRM)
+      expect(mockPush).not.toHaveBeenCalled()
+
+      confirm.mockReturnValue(true)
+      await user.click(screen.getByRole('option', { name: 'Episódio ep-1' }))
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&selected=ep-1')
+      confirm.mockRestore()
+    })
+
+    it('Rascunho válido no debounce: grava (flush) e troca sem perguntar', async () => {
+      const user = userEvent.setup()
+      const confirm = vi.spyOn(window, 'confirm')
+      mockFlush.mockResolvedValue(undefined)
+      mockSearchParams = new URLSearchParams('view=site&selected=ep-2')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('button', { name: 'editou-rascunho-valido' }))
+      await user.click(screen.getByRole('option', { name: 'Episódio ep-1' }))
+
+      expect(mockFlush).toHaveBeenCalledTimes(1)
+      expect(confirm).not.toHaveBeenCalled()
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&selected=ep-1')
+      confirm.mockRestore()
+    })
+
+    it('Rascunho válido cuja guarda falha: pede confirmação', async () => {
+      const user = userEvent.setup()
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      mockFlush.mockRejectedValue(new Error('rede'))
+      mockSearchParams = new URLSearchParams('view=site&selected=ep-2')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('button', { name: 'editou-rascunho-valido' }))
+      await user.click(screen.getByRole('option', { name: 'Episódio ep-1' }))
+
+      expect(confirm).toHaveBeenCalledWith(UNSAVED_CHANGES_CONFIRM)
+      expect(mockPush).not.toHaveBeenCalled()
+      confirm.mockRestore()
+    })
+
+    it('sem alteração, troca sem perguntar', async () => {
+      const user = userEvent.setup()
+      const confirm = vi.spyOn(window, 'confirm')
+      mockSearchParams = new URLSearchParams('view=site&selected=ep-2')
+      render(<SiteLayout />)
+
+      await user.click(screen.getByRole('option', { name: 'Episódio ep-1' }))
+      expect(confirm).not.toHaveBeenCalled()
+      expect(mockPush).toHaveBeenCalledWith('/videos?view=site&selected=ep-1')
+      confirm.mockRestore()
+    })
+
+    it('episódio que sai da lista ao virar Revisado continua na área de trabalho', () => {
+      mockSearchParams = new URLSearchParams('view=site&selected=ep-2')
+      const { rerender } = render(<SiteLayout />)
+      expect(screen.getByTestId('site-work-panel')).toHaveTextContent('SiteWorkPanel ep-2')
+
+      mockVideos = [episode('ep-1')]
+      rerender(<SiteLayout />)
+      expect(screen.getByTestId('site-work-panel')).toHaveTextContent('SiteWorkPanel ep-2')
+    })
   })
 })

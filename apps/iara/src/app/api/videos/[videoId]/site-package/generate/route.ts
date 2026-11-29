@@ -9,6 +9,10 @@
  * Grava como Rascunho (`draft`), com `generatedAt`. Gerar de novo sobrescreve,
  * volta para Rascunho e remove `reviewedAt`.
  *
+ * Story 33.5: quando o pacote anterior estava Revisado, o site é avisado logo
+ * depois de gravar o Rascunho (o texto sai do site), e o resultado do aviso vai
+ * no resultado (`siteNotify`). Aviso que falha não desfaz a geração.
+ *
  * `?mode=async` → 202 + jobId (padrão de jobs do Epic 27); sem o parâmetro,
  * responde de forma síncrona.
  */
@@ -39,6 +43,7 @@ import {
 import { llmQueue } from '@/lib/llm/queue'
 import { log } from '@/lib/logger'
 import { parseSitePackageLLMResponse } from '@/lib/schemas/site-package'
+import { notifySite, type NotifySiteResult } from '@/lib/site/notify-site'
 import type { Podcast } from '@/types/podcast'
 import type { SitePackageContent } from '@/types/site-package'
 
@@ -120,7 +125,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     // Trabalho LLM + validação + gravação, compartilhado entre sync e async.
     // Lança em falha; nada é gravado se a saída for inválida.
     const runGeneration = async (): Promise<{
-      payload: SitePackageContent
+      payload: SitePackageContent & { siteNotify?: NotifySiteResult }
       usage: { promptTokens: number; completionTokens: number; totalTokens: number }
     }> => {
       let attachmentPath: string | undefined
@@ -157,9 +162,15 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
           throw error
         }
 
-        await saveGeneratedSitePackage(videoId, content)
+        const { previousStatus } = await saveGeneratedSitePackage(videoId, content)
 
-        log('INFO', 'Site package generated via LLM', { videoId, mode: isAsync ? 'async' : 'sync' })
+        log('INFO', 'Site package generated via LLM', { videoId, mode: isAsync ? 'async' : 'sync', previousStatus })
+
+        // Era Revisado: o texto sai do site agora, não na regeneração seguinte.
+        if (previousStatus === 'reviewed') {
+          const siteNotify = await notifySite({ type: 'episode', videoId })
+          return { payload: { ...content, siteNotify }, usage }
+        }
 
         return { payload: content, usage }
       } finally {

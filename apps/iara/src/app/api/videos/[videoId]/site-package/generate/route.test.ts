@@ -42,6 +42,11 @@ vi.mock('@/lib/llm/client', () => ({
   cleanupTranscriptionFile: (...args: unknown[]) => mockCleanupTranscriptionFile(...args),
 }))
 
+const mockNotifySite = vi.fn()
+vi.mock('@/lib/site/notify-site', () => ({
+  notifySite: (...args: unknown[]) => mockNotifySite(...args),
+}))
+
 vi.mock('@/lib/llm/queue', () => ({
   llmQueue: {
     enqueue: (fn: () => Promise<unknown>) => fn(),
@@ -123,7 +128,8 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
     mockCreateTranscriptionFile.mockResolvedValue('/tmp/srt.txt')
     mockCleanupTranscriptionFile.mockResolvedValue(undefined)
     mockCallGenAI.mockResolvedValue({ data: llmData, usage })
-    mockSaveGeneratedSitePackage.mockResolvedValue(undefined)
+    mockSaveGeneratedSitePackage.mockResolvedValue({ previousStatus: 'draft' })
+    mockNotifySite.mockResolvedValue({ ok: true })
     mockCreateJob.mockResolvedValue('job-1')
     mockUpdateJob.mockResolvedValue(undefined)
   })
@@ -207,6 +213,45 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
       guestsText: 'Ana é CTO da Acme.',
     })
     expect(mockCleanupTranscriptionFile).toHaveBeenCalledWith('/tmp/srt.txt')
+    // Anterior era Rascunho: o site não mostrava o texto, nada a avisar.
+    expect(mockNotifySite).not.toHaveBeenCalled()
+    expect(body.data).not.toHaveProperty('siteNotify')
+  })
+
+  it('story 33.5: regerar um Revisado avisa o site depois de gravar o Rascunho', async () => {
+    const order: string[] = []
+    mockSaveGeneratedSitePackage.mockImplementation(async () => {
+      order.push('save')
+      return { previousStatus: 'reviewed' }
+    })
+    mockNotifySite.mockImplementation(async () => {
+      order.push('notify')
+      return { ok: true }
+    })
+
+    const body = await (await POST(createRequest(), createContext())).json()
+
+    expect(order).toEqual(['save', 'notify'])
+    expect(mockNotifySite).toHaveBeenCalledWith({ type: 'episode', videoId: 'video-1' })
+    expect(body.data.siteNotify).toEqual({ ok: true })
+  })
+
+  it('story 33.5: falha do aviso não desfaz a geração e vai no resultado', async () => {
+    mockSaveGeneratedSitePackage.mockResolvedValue({ previousStatus: 'reviewed' })
+    const failure = { ok: false, code: 'NETWORK_ERROR', message: 'não foi possível falar com o site (fetch failed)' }
+    mockNotifySite.mockResolvedValue(failure)
+
+    const res = await POST(createRequest(), createContext())
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data.siteNotify).toEqual(failure)
+    expect(body.data.keyPoints).toHaveLength(5)
+  })
+
+  it('story 33.5: episódio Novo não avisa o site', async () => {
+    mockSaveGeneratedSitePackage.mockResolvedValue({ previousStatus: null })
+    await POST(createRequest(), createContext())
+    expect(mockNotifySite).not.toHaveBeenCalled()
   })
 
   it('sends SRT as attachment, interpolated prompt, writer persona, llmConfig and temperature 0.3', async () => {
@@ -294,6 +339,18 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
       expect(complete).toBeDefined()
       expect(complete![2].result.keyPoints).toHaveLength(5)
       expect(complete![2].usage).toEqual(usage)
+    })
+
+    it('story 33.5: inclui o resultado do aviso no resultado do job ao regerar um Revisado', async () => {
+      mockSaveGeneratedSitePackage.mockResolvedValue({ previousStatus: 'reviewed' })
+      const failure = { ok: false, code: 'HTTP_ERROR', message: 'o site respondeu 500' }
+      mockNotifySite.mockResolvedValue(failure)
+
+      await POST(createRequest('?mode=async'), createContext())
+      await flush()
+
+      const complete = mockUpdateJob.mock.calls.find((c) => c[2].status === 'complete')
+      expect(complete![2].result.siteNotify).toEqual(failure)
     })
 
     it('marks the job failed with the validation message and saves nothing', async () => {

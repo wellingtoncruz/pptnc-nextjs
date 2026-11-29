@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { runAsyncJob } from '@/lib/jobs/run-async-job'
 import { log } from '@/lib/logger'
-import type { SitePackageKeyPoint, SitePackageStatus } from '@/types/site-package'
+import type { NotifySiteResult } from '@/lib/site/notify-site'
+import type { SitePackageContent, SitePackageKeyPoint, SitePackageStatus } from '@/types/site-package'
 
 /** Pacote do site como o `GET /api/videos/{id}/site-package` devolve (datas em ISO). */
 export interface SitePackageView {
@@ -16,8 +17,24 @@ export interface SitePackageView {
   reviewedAt?: string
 }
 
+/**
+ * Aviso ao site (story 33.5). `source` diz o que disparou o aviso: o
+ * "Salvar revisão" ou a regeração de um Revisado.
+ */
+export type SiteNotifyState =
+  | { status: 'idle' }
+  | { status: 'sending'; source: 'review' | 'regenerate' }
+  | { status: 'ok'; source: 'review' | 'regenerate' }
+  | { status: 'error'; source: 'review' | 'regenerate'; message: string }
+
+/** Resultado do "Salvar revisão" (a gravação; o aviso vai em `notify`). */
+export type ReviewOutcome = { ok: true } | { ok: false; message: string }
+
 interface UseSitePackageOptions {
-  /** Chamado depois de uma geração bem-sucedida (ex.: recarregar a lista para o selo). */
+  /**
+   * Chamado depois de uma geração ou de um "Salvar revisão" bem-sucedidos
+   * (ex.: recarregar a lista para o selo).
+   */
   onGenerated?: () => void
 }
 
@@ -33,10 +50,29 @@ interface UseSitePackageResult {
   generate: () => Promise<void>
   /** Repete a última ação que falhou (leitura ou geração). */
   retry: () => void
+  /** Guarda edições de um Rascunho (PATCH). Lança em falha. */
+  saveDraft: (content: SitePackageContent) => Promise<void>
+  /** "Salvar revisão": grava como Revisado e, só então, o servidor avisa o site. */
+  saveReview: (content: SitePackageContent) => Promise<ReviewOutcome>
+  isReviewing: boolean
+  /** Estado do último aviso ao site. */
+  notify: SiteNotifyState
+  /** "Tentar de novo": refaz só o aviso ao site. */
+  retryNotify: () => Promise<void>
+}
+
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  const body = await response.json().catch(() => ({}))
+  return body?.error?.message || fallback
+}
+
+function toNotifyState(result: NotifySiteResult, source: 'review' | 'regenerate'): SiteNotifyState {
+  return result.ok ? { status: 'ok', source } : { status: 'error', source, message: result.message }
 }
 
 /**
- * Pacote do site de um episódio (Epic 33, story 33.4): leitura e geração.
+ * Pacote do site de um episódio (Epic 33, stories 33.4 e 33.5): leitura,
+ * geração, guarda das edições do Rascunho, "Salvar revisão" e aviso ao site.
  *
  * A geração roda como job (`POST .../site-package/generate?mode=async` + polling),
  * no padrão da newsletter. Ao fim, o pacote é relido do servidor para trazer
@@ -53,6 +89,8 @@ export function useSitePackage(
   const abortControllerRef = useRef<AbortController | null>(null)
   const lastFailedRef = useRef<'load' | 'generate'>('load')
   const [failedAction, setFailedAction] = useState<'load' | 'generate' | null>(null)
+  const [isReviewing, setIsReviewing] = useState(false)
+  const [notify, setNotify] = useState<SiteNotifyState>({ status: 'idle' })
   const onGeneratedRef = useRef(options.onGenerated)
   useEffect(() => {
     onGeneratedRef.current = options.onGenerated
@@ -105,6 +143,7 @@ export function useSitePackage(
       return
     }
     setSitePackage(null)
+    setNotify({ status: 'idle' })
     load()
     return () => { abortControllerRef.current?.abort() }
   }, [videoId, load])
@@ -120,17 +159,22 @@ export function useSitePackage(
     setFailedAction(null)
     setIsLoading(false)
     setIsGenerating(true)
+    setNotify({ status: 'idle' })
 
     // Depois que o job terminou, o pacote já está gravado: uma falha daqui em
     // diante é de leitura, e "Tentar novamente" só relê (não chama o LLM de novo).
     let jobDone = false
     try {
-      await runAsyncJob({
+      const result = await runAsyncJob<{ siteNotify?: NotifySiteResult } | null>({
         url: `/api/videos/${videoId}/site-package/generate`,
         signal: controller.signal,
       })
       jobDone = true
       if (controller.signal.aborted) return
+      // Regerar um Revisado avisa o site (story 33.5): o resultado vem no job.
+      if (result?.siteNotify) {
+        setNotify(toNotifyState(result.siteNotify, 'regenerate'))
+      }
       onGeneratedRef.current?.()
       const data = await fetchPackage(controller.signal)
       if (controller.signal.aborted) return
@@ -156,5 +200,84 @@ export function useSitePackage(
     }
   }, [generate, load])
 
-  return { sitePackage, isLoading, isGenerating, error, failedAction, generate, retry }
+  const saveDraft = useCallback(async (content: SitePackageContent) => {
+    if (!videoId) return
+    const response = await fetch(`/api/videos/${videoId}/site-package`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(content),
+    })
+    if (!response.ok) {
+      throw new Error(await readErrorMessage(response, 'Falha ao guardar o texto do site'))
+    }
+  }, [videoId])
+
+  const saveReview = useCallback(async (content: SitePackageContent): Promise<ReviewOutcome> => {
+    if (!videoId) return { ok: false, message: 'Nenhum episódio selecionado' }
+
+    setIsReviewing(true)
+    setNotify({ status: 'idle' })
+    try {
+      const response = await fetch(`/api/videos/${videoId}/site-package/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(content),
+      })
+      if (!response.ok) {
+        return { ok: false, message: await readErrorMessage(response, 'Falha ao salvar a revisão') }
+      }
+
+      const { data } = await response.json() as {
+        data: { package: SitePackageView | null; notify: NotifySiteResult }
+      }
+      setNotify(toNotifyState(data.notify, 'review'))
+
+      let saved = data.package
+      if (!saved) {
+        // Gravou, mas a releitura no servidor falhou: relê daqui.
+        const controller = new AbortController()
+        saved = await fetchPackage(controller.signal).catch(() => null)
+      }
+      if (saved) setSitePackage(saved)
+      onGeneratedRef.current?.()
+      return { ok: true }
+    } catch (err) {
+      log('ERROR', 'Failed to save site package review', { videoId, error: err })
+      return { ok: false, message: err instanceof Error ? err.message : 'Erro desconhecido' }
+    } finally {
+      setIsReviewing(false)
+    }
+  }, [videoId, fetchPackage])
+
+  const retryNotify = useCallback(async () => {
+    if (!videoId) return
+    const source = notify.status === 'idle' ? 'review' : notify.source
+    setNotify({ status: 'sending', source })
+    try {
+      const response = await fetch(`/api/videos/${videoId}/site-package/notify`, { method: 'POST' })
+      if (!response.ok) {
+        setNotify({ status: 'error', source, message: await readErrorMessage(response, 'Falha ao avisar o site') })
+        return
+      }
+      const { data } = await response.json() as { data: { notify: NotifySiteResult } }
+      setNotify(toNotifyState(data.notify, source))
+    } catch (err) {
+      setNotify({ status: 'error', source, message: err instanceof Error ? err.message : 'Erro desconhecido' })
+    }
+  }, [videoId, notify])
+
+  return {
+    sitePackage,
+    isLoading,
+    isGenerating,
+    error,
+    failedAction,
+    generate,
+    retry,
+    saveDraft,
+    saveReview,
+    isReviewing,
+    notify,
+    retryNotify,
+  }
 }

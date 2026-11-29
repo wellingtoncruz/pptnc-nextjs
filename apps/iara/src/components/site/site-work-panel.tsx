@@ -4,39 +4,26 @@ import { useState } from 'react'
 import { AlertCircle, Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { useSitePackage, type SitePackageView } from '@/hooks/use-site-package'
+import {
+  useSitePackage,
+  type ReviewOutcome,
+  type SiteNotifyState,
+  type SitePackageView,
+} from '@/hooks/use-site-package'
+import type { SitePackageContent } from '@/types/site-package'
 import type { VideoSummary } from '@/types/video'
 
 import { RegenerateDialog } from './regenerate-dialog'
+import { SitePackageEditor } from './site-package-editor'
 import { SitePackageBadge } from './site-package-badge'
 
 interface SiteWorkPanelProps {
   videoId: string
   video: VideoSummary
-  /** Chamado ao fim de uma geração (recarrega a lista para atualizar o selo). */
+  /** Chamado ao fim de uma geração ou revisão (recarrega a lista para atualizar o selo). */
   onGenerated?: () => void
-}
-
-/** Segundos → `MM:SS` (ou `H:MM:SS` a partir de uma hora). */
-function formatKeyPointTime(totalSeconds: number): string {
-  const seconds = Math.max(0, Math.floor(totalSeconds))
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = seconds % 60
-  const mmss = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-  return h > 0 ? `${h}:${mmss}` : mmss
-}
-
-function formatDateTime(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleString('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+  /** Avisa se o editor tem alteração ainda não gravada (para confirmar a saída). */
+  onDirtyChange?: (dirty: boolean, flush?: () => Promise<void>) => void
 }
 
 /**
@@ -44,12 +31,30 @@ function formatDateTime(iso: string): string {
  * episódio. "Gerar" no episódio Novo; "Regerar" no cabeçalho, com confirmação.
  * Mostra o andamento e o erro da geração, com "Tentar novamente".
  *
- * A edição do pacote e o "Salvar revisão" são da story 33.5: aqui o pacote é
- * só exibido.
+ * Story 33.5: Rascunho e Revisado abrem no editor (`SitePackageEditor`), com
+ * "Salvar revisão" no cabeçalho, ao lado de "Regerar".
  */
-export function SiteWorkPanel({ videoId, video, onGenerated }: SiteWorkPanelProps) {
-  const { sitePackage, isLoading, isGenerating, error, failedAction, generate, retry } = useSitePackage(videoId, { onGenerated })
+export function SiteWorkPanel({ videoId, video, onGenerated, onDirtyChange }: SiteWorkPanelProps) {
+  const {
+    sitePackage,
+    isLoading,
+    isGenerating,
+    error,
+    failedAction,
+    generate,
+    retry,
+    saveDraft,
+    saveReview,
+    isReviewing,
+    notify,
+    retryNotify,
+  } = useSitePackage(videoId, { onGenerated })
   const [isRegenerateOpen, setIsRegenerateOpen] = useState(false)
+  // Onde o editor põe o "Salvar revisão" (cabeçalho, wireframe telas 2 e 3).
+  const [actionsEl, setActionsEl] = useState<HTMLDivElement | null>(null)
+  // Guarda automática do Rascunho pendente ou em andamento: "Regerar" espera,
+  // para um PATCH atrasado não sobrescrever o texto novo com a edição antiga.
+  const [isDraftSaveBusy, setIsDraftSaveBusy] = useState(false)
 
   // Regerar que falhou num episódio com pacote: "Tentar novamente" passa pela
   // mesma confirmação, porque a geração sobrescreve o texto gravado.
@@ -77,11 +82,12 @@ export function SiteWorkPanel({ videoId, video, onGenerated }: SiteWorkPanelProp
               size="sm"
               variant="outline"
               onClick={() => setIsRegenerateOpen(true)}
-              disabled={isGenerating}
+              disabled={isGenerating || isReviewing || isDraftSaveBusy}
             >
               Regerar
             </Button>
           )}
+          <div ref={setActionsEl} data-testid="site-work-actions" className="flex items-center" />
         </div>
       </div>
 
@@ -94,6 +100,17 @@ export function SiteWorkPanel({ videoId, video, onGenerated }: SiteWorkPanelProp
           hasTranscription={hasTranscription}
           onGenerate={generate}
           onRetry={handleRetry}
+          editor={{
+            durationSeconds: video.duration ?? 0,
+            actionsContainer: actionsEl,
+            isReviewing,
+            notify,
+            onSaveDraft: saveDraft,
+            onSaveReview: saveReview,
+            onRetryNotify: retryNotify,
+            onDirtyChange,
+            onSaveBusyChange: setIsDraftSaveBusy,
+          }}
         />
       </div>
 
@@ -117,6 +134,17 @@ interface SiteWorkBodyProps {
   hasTranscription: boolean
   onGenerate: () => void
   onRetry: () => void
+  editor: {
+    durationSeconds: number
+    actionsContainer: HTMLElement | null
+    isReviewing: boolean
+    notify: SiteNotifyState
+    onSaveDraft: (content: SitePackageContent) => Promise<void>
+    onSaveReview: (content: SitePackageContent) => Promise<ReviewOutcome>
+    onRetryNotify: () => void
+    onDirtyChange?: (dirty: boolean, flush?: () => Promise<void>) => void
+    onSaveBusyChange: (busy: boolean) => void
+  }
 }
 
 function SiteWorkBody({
@@ -127,6 +155,7 @@ function SiteWorkBody({
   hasTranscription,
   onGenerate,
   onRetry,
+  editor,
 }: SiteWorkBodyProps) {
   if (isLoading) {
     return (
@@ -178,15 +207,15 @@ function SiteWorkBody({
     )
   }
 
-  const generatedAt = formatDateTime(sitePackage.generatedAt)
-  const reviewedAt = sitePackage.reviewedAt ? formatDateTime(sitePackage.reviewedAt) : ''
+  // Nova geração ou nova revisão remontam o editor com o texto gravado.
+  const editorKey = `${sitePackage.status}|${sitePackage.generatedAt}|${sitePackage.reviewedAt ?? ''}`
 
   return (
-    <div data-testid="site-work-package" className="flex flex-col gap-4 p-4">
+    <div data-testid="site-work-package" className="flex flex-col">
       {error && (
         <div
           data-testid="site-work-error"
-          className="flex items-center justify-between gap-3 rounded-md border border-destructive px-3 py-2"
+          className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-md border border-destructive px-3 py-2"
         >
           <p className="flex min-w-0 items-center gap-2 text-sm text-destructive">
             <AlertCircle className="size-4 shrink-0" />
@@ -197,34 +226,7 @@ function SiteWorkBody({
           </Button>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">
-        {generatedAt && `Gerado em ${generatedAt}`}
-        {reviewedAt && ` · Revisado em ${reviewedAt}`}
-      </p>
-
-      <section className="rounded-md border border-border p-3">
-        <h4 className="mb-2 text-sm font-semibold">Resumo</h4>
-        <p className="whitespace-pre-line text-sm">{sitePackage.summary}</p>
-      </section>
-
-      <section className="rounded-md border border-border p-3">
-        <h4 className="mb-2 text-sm font-semibold">Pontos principais</h4>
-        <ul className="flex flex-col gap-2">
-          {sitePackage.keyPoints.map((point, index) => (
-            <li key={`${point.time}-${index}`} className="flex gap-3 text-sm">
-              <span className="w-16 shrink-0 rounded border border-border px-1.5 text-center text-xs leading-5 text-muted-foreground tabular-nums">
-                {formatKeyPointTime(point.time)}
-              </span>
-              <span className="min-w-0">{point.text}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="rounded-md border border-border p-3">
-        <h4 className="mb-2 text-sm font-semibold">Sobre os convidados</h4>
-        <p className="whitespace-pre-line text-sm">{sitePackage.guestsText}</p>
-      </section>
+      <SitePackageEditor key={editorKey} sitePackage={sitePackage} {...editor} />
     </div>
   )
 }
