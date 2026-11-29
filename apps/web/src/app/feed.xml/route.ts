@@ -1,9 +1,14 @@
 import { getEpisodes } from "@/lib/datastore/episodes";
+import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 import { escapeHtml } from "@/lib/utils";
 import { SITE_CONFIG, EXTERNAL_LINKS } from "@/lib/constants";
-import { logger } from "@/lib/logger";
 
 import type { Episode } from "@/types/episode";
+
+// Pré-gerado no build e regenerado a cada 1 h. `dynamic = "error"` faz o build
+// falhar se a rota deixar de ser estática, em vez de virar dinâmica em silêncio.
+export const revalidate = 3600;
+export const dynamic = "error";
 
 const BASE_URL =
   process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
@@ -37,14 +42,8 @@ function buildEpisodeItem(episode: Episode): string {
 }
 
 export async function GET(): Promise<Response> {
-  let episodes: Episode[] = [];
-  try {
-    episodes = await getEpisodes();
-  } catch (error) {
-    logger.warn("Failed to fetch episodes for RSS feed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  // Falha de leitura propaga: nunca um feed sem episódios.
+  const episodes = await withTimeout(getEpisodes(), PAGE_DATA_TIMEOUT_MS, "feed.xml");
 
   const lastBuildDate =
     episodes.length > 0

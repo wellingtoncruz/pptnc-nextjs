@@ -1,7 +1,23 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { hydrateRoot } from "react-dom/client";
 
 import { EpisodeYouTubeWrapper } from "./episode-youtube-wrapper";
+
+// `useYouTube` real por padrão; os testes de `seekTo` trocam por um player pronto.
+const youtubeMock = vi.hoisted(() => ({
+  override: null as null | Record<string, unknown>,
+}));
+vi.mock("./youtube-context", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./youtube-context")>();
+  return {
+    ...actual,
+    useYouTube: () => youtubeMock.override ?? actual.useYouTube(),
+  };
+});
+
+import type { Episode } from "@/types";
 
 const mockEpisode = {
   id: "ep-1",
@@ -22,7 +38,7 @@ Hello, welcome to the show.
 2
 00:00:05,500 --> 00:00:12,000
 Today we discuss programming.`,
-};
+} as unknown as Episode & { transcriptSrt?: string };
 
 describe("EpisodeYouTubeWrapper", () => {
   it("renders episode header with title", () => {
@@ -208,5 +224,131 @@ describe("EpisodeYouTubeWrapper", () => {
     expect(
       screen.queryByRole("heading", { name: /episódios relacionados/i })
     ).not.toBeInTheDocument();
+  });
+
+  describe("link com minuto lido no navegador", () => {
+    const chapters = [
+      { startTime: 0, topic: "Abertura" },
+      { startTime: 120, topic: "Segundo bloco" },
+    ];
+
+    function renderAt(url: string) {
+      window.history.pushState({}, "", url);
+      return render(
+        <EpisodeYouTubeWrapper
+          episode={mockEpisode}
+          chapters={chapters}
+          episodeUrl="https://example.com/episodios/test-episode"
+        />
+      );
+    }
+
+    afterEach(() => {
+      window.history.pushState({}, "", "/");
+    });
+
+    it("sem query, a aba padrão é Descrição", () => {
+      renderAt("/episodios/test-episode");
+
+      expect(screen.getByRole("tab", { name: /descrição/i, selected: true })).toBeInTheDocument();
+    });
+
+    it("?tab=transcricao ativa a aba Transcrição", async () => {
+      renderAt("/episodios/test-episode?tab=transcricao");
+
+      expect(
+        await screen.findByRole("tab", { name: /transcrição/i, selected: true })
+      ).toBeInTheDocument();
+    });
+
+    it("?t=120&tab=capitulos ativa Capítulos e destaca o capítulo de 2:00", async () => {
+      renderAt("/episodios/test-episode?t=120&tab=capitulos");
+
+      expect(
+        await screen.findByRole("tab", { name: /capítulos/i, selected: true })
+      ).toBeInTheDocument();
+      const highlighted = document.querySelector('li[data-chapter-time="120"]');
+      expect(highlighted?.className).toContain("ring-2");
+      const other = document.querySelector('li[data-chapter-time="0"]');
+      expect(other?.className).not.toContain("ring-2");
+    });
+
+    it("t e tab inválidos são ignorados", () => {
+      renderAt("/episodios/test-episode?t=abc&tab=xpto");
+
+      expect(screen.getByRole("tab", { name: /descrição/i, selected: true })).toBeInTheDocument();
+      expect(document.querySelector("li.ring-2")).toBeNull();
+    });
+
+    it("hidratação: HTML do servidor com URL limpa, ?tab=transcricao ativa a aba depois de hidratar", async () => {
+      const element = (
+        <EpisodeYouTubeWrapper
+          episode={mockEpisode}
+          chapters={chapters}
+          episodeUrl="https://example.com/episodios/test-episode"
+        />
+      );
+      window.history.pushState({}, "", "/episodios/test-episode");
+      const container = document.createElement("div");
+      container.innerHTML = renderToString(element);
+      document.body.appendChild(container);
+      try {
+        window.history.pushState({}, "", "/episodios/test-episode?tab=transcricao");
+        let root: ReturnType<typeof hydrateRoot> | undefined;
+        const onRecoverableError = vi.fn();
+        await act(async () => {
+          root = hydrateRoot(container, element, { onRecoverableError });
+        });
+
+        expect(onRecoverableError).not.toHaveBeenCalled();
+
+        expect(
+          screen.getByRole("tab", { name: /transcrição/i, selected: true })
+        ).toBeInTheDocument();
+        act(() => root?.unmount());
+      } finally {
+        container.remove();
+      }
+    });
+
+    describe("seekTo do ?t=", () => {
+      const seekTo = vi.fn();
+
+      afterEach(() => {
+        youtubeMock.override = null;
+        seekTo.mockReset();
+      });
+
+      function withReadyPlayer() {
+        youtubeMock.override = {
+          setPlayer: vi.fn(),
+          registerStartPlayback: vi.fn(),
+          seekTo,
+          isReady: true,
+        };
+      }
+
+      it("?t=120 com o player pronto chama seekTo(120)", () => {
+        withReadyPlayer();
+        renderAt("/episodios/test-episode?t=120");
+
+        expect(seekTo).toHaveBeenCalledTimes(1);
+        expect(seekTo).toHaveBeenCalledWith(120);
+      });
+
+      it("?t=90s chama seekTo(90), como antes", () => {
+        withReadyPlayer();
+        renderAt("/episodios/test-episode?t=90s");
+
+        expect(seekTo).toHaveBeenCalledWith(90);
+      });
+
+      it("?t=abc não chama seekTo", () => {
+        withReadyPlayer();
+        renderAt("/episodios/test-episode?t=abc");
+
+        expect(seekTo).not.toHaveBeenCalled();
+      });
+    });
   });
 });

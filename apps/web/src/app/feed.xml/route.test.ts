@@ -125,15 +125,18 @@ describe("RSS feed", () => {
     expect(body).not.toContain("<item>");
   });
 
-  it("handles datastore errors gracefully", async () => {
+  // A rota responde erro (no build, o build falha), nunca um feed vazio.
+  it("propaga a falha de leitura", async () => {
     vi.mocked(getEpisodes).mockRejectedValue(new Error("unavailable"));
 
-    const response = await GET();
-    const body = await response.text();
+    await expect(GET()).rejects.toThrow("unavailable");
+  });
 
-    expect(response.status).toBe(200);
-    expect(body).toContain("<channel>");
-    expect(body).not.toContain("<item>");
+  it("é pré-gerada com regeneração de 1 h e falha o build se virar dinâmica", async () => {
+    const route = await import("./route");
+
+    expect(route.revalidate).toBe(3600);
+    expect(route.dynamic).toBe("error");
   });
 
   it("sets cache headers", async () => {

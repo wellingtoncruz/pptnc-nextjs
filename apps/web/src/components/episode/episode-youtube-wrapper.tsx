@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { parseEpisodeDeepLink } from "@/lib/episode-deep-link";
 import { YouTubeProvider, useYouTube } from "./youtube-context";
 import { EpisodeHeader } from "./episode-header";
 import { ContentTabs } from "./content-tabs";
@@ -11,13 +12,17 @@ import { RelatedEpisodes } from "./related-episodes";
 
 import type { Episode, Chapter } from "@/types";
 
+// A query string não muda sem navegação; não há o que assinar.
+const subscribeToNothing = () => () => {};
+const getClientSearch = () => window.location.search;
+// No servidor (e na hidratação) a query é vazia: o HTML estático é o da aba padrão.
+const getServerSearch = () => "";
+
 interface EpisodeYouTubeWrapperProps {
   episode: Episode & { transcriptSrt?: string };
   episodeUrl: string;
   relatedEpisodes?: Episode[];
   chapters?: Chapter[];
-  initialTimestamp?: number;
-  initialTab?: "descricao" | "capitulos" | "transcricao";
 }
 
 /**
@@ -29,11 +34,16 @@ function EpisodeContent({
   episodeUrl,
   relatedEpisodes,
   chapters,
-  initialTimestamp,
-  initialTab,
 }: EpisodeYouTubeWrapperProps) {
   const { setPlayer, registerStartPlayback, seekTo, isReady } = useYouTube();
   const hasAppliedInitialSeek = useRef(false);
+
+  // `?t=` e `?tab=` são lidos no navegador, depois da hidratação.
+  // O HTML pré-gerado é sempre o da aba padrão, igual para todos.
+  const search = useSyncExternalStore(subscribeToNothing, getClientSearch, getServerSearch);
+  const deepLink = useMemo(() => parseEpisodeDeepLink(search), [search]);
+  const initialTimestamp = deepLink.timestamp;
+  const initialTab = deepLink.tab;
 
   // Handle initial timestamp from deep link
   useEffect(() => {
@@ -60,6 +70,8 @@ function EpisodeContent({
 
       {/* 4. Descrição + Capítulos + Transcrição em Abas */}
       <ContentTabs
+        // remonta quando o link chega, para a aba pedida virar a ativa
+        key={`${initialTab ?? "padrao"}-${initialTimestamp ?? ""}`}
         description={episode.description}
         transcriptSrt={episode.transcriptSrt}
         chapters={chapters}
@@ -90,8 +102,6 @@ export function EpisodeYouTubeWrapper({
   episodeUrl,
   relatedEpisodes,
   chapters,
-  initialTimestamp,
-  initialTab,
 }: EpisodeYouTubeWrapperProps) {
   return (
     <YouTubeProvider>
@@ -100,8 +110,6 @@ export function EpisodeYouTubeWrapper({
         episodeUrl={episodeUrl}
         relatedEpisodes={relatedEpisodes}
         chapters={chapters}
-        initialTimestamp={initialTimestamp}
-        initialTab={initialTab}
       />
     </YouTubeProvider>
   );

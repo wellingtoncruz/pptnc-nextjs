@@ -25,12 +25,13 @@ vi.mock("next/navigation", () => ({
 }));
 
 // Import after mocks are set up
-import EpisodePage, { generateStaticParams, generateMetadata } from "./page";
+import EpisodePage, { generateStaticParams, generateMetadata, dynamic, revalidate } from "./page";
 import {
   getEpisodeBySlug,
   getEpisodeBySlugWithTranscript,
   getEpisodes,
 } from "@/lib/datastore/episodes";
+import { getChaptersByVideoId } from "@/lib/datastore/chunks";
 
 const createMockEpisode = (overrides?: Partial<Episode>): Episode => ({
   id: "abc123",
@@ -70,9 +71,6 @@ const createMockEpisode = (overrides?: Partial<Episode>): Episode => ({
   ...overrides,
 });
 
-// Default search params for tests
-const defaultSearchParams = Promise.resolve({});
-
 describe("EpisodePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -84,7 +82,6 @@ describe("EpisodePage", () => {
 
     const Page = await EpisodePage({
       params: Promise.resolve({ slug: "test-episode" }),
-      searchParams: defaultSearchParams,
     });
     render(Page);
 
@@ -100,7 +97,6 @@ describe("EpisodePage", () => {
 
     const Page = await EpisodePage({
       params: Promise.resolve({ slug: "test-episode" }),
-      searchParams: defaultSearchParams,
     });
     render(Page);
 
@@ -114,7 +110,6 @@ describe("EpisodePage", () => {
     await expect(
       EpisodePage({
         params: Promise.resolve({ slug: "invalid-slug" }),
-        searchParams: defaultSearchParams,
       })
     ).rejects.toThrow("NEXT_NOT_FOUND");
 
@@ -127,7 +122,6 @@ describe("EpisodePage", () => {
 
     const Page = await EpisodePage({
       params: Promise.resolve({ slug: "my-episode" }),
-      searchParams: defaultSearchParams,
     });
     render(Page);
 
@@ -145,7 +139,6 @@ Hello, welcome to the podcast!`,
 
     const Page = await EpisodePage({
       params: Promise.resolve({ slug: "test-episode" }),
-      searchParams: defaultSearchParams,
     });
     render(Page);
 
@@ -168,7 +161,6 @@ Hello, welcome to the podcast!`,
 
     const Page = await EpisodePage({
       params: Promise.resolve({ slug: "test-episode" }),
-      searchParams: defaultSearchParams,
     });
     render(Page);
 
@@ -185,11 +177,57 @@ Hello, welcome to the podcast!`,
 
     const Page = await EpisodePage({
       params: Promise.resolve({ slug: "test-episode" }),
-      searchParams: defaultSearchParams,
     });
     render(Page);
 
     expect(screen.queryByRole("region", { name: /conteúdo do episódio/i })).not.toBeInTheDocument();
+  });
+
+  // Falha de leitura é erro, nunca página incompleta.
+  it("propaga a falha de leitura do episódio (não vira 404 nem página vazia)", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockRejectedValue(new Error("firestore down"));
+
+    await expect(
+      EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) })
+    ).rejects.toThrow("firestore down");
+    expect(mockNotFound).not.toHaveBeenCalled();
+  });
+
+  it("propaga a falha de leitura dos capítulos (página incompleta não é gravada)", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(createMockEpisode());
+    vi.mocked(getChaptersByVideoId).mockRejectedValueOnce(new Error("chapters timeout"));
+
+    await expect(
+      EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) })
+    ).rejects.toThrow("chapters timeout");
+  });
+
+  it("falha em 20 s quando a carga de dados da página não termina", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(createMockEpisode());
+      vi.mocked(getChaptersByVideoId).mockReturnValueOnce(new Promise(() => {}));
+
+      let settled = false;
+      const result = EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) });
+      const assertion = expect(result).rejects.toThrow(/episode-page test-episode: sem resposta em 20000 ms/);
+      result.catch(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("configuração da rota", () => {
+  it("é pré-gerada com regeneração de 1 h e falha o build se virar dinâmica", () => {
+    expect(revalidate).toBe(3600);
+    expect(dynamic).toBe("error");
   });
 });
 
@@ -212,6 +250,12 @@ describe("generateStaticParams", () => {
       { slug: "episode-2" },
       { slug: "episode-3" },
     ]);
+  });
+
+  it("propaga a falha de leitura (o build falha)", async () => {
+    vi.mocked(getEpisodes).mockRejectedValue(new Error("firestore down"));
+
+    await expect(generateStaticParams()).rejects.toThrow("firestore down");
   });
 
   it("returns empty array when no episodes", async () => {
@@ -239,7 +283,6 @@ describe("generateMetadata", () => {
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "my-episode" }),
-      searchParams: defaultSearchParams,
     });
 
     expect(metadata.title).toBe("My Episode Title");
@@ -256,7 +299,6 @@ describe("generateMetadata", () => {
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "test" }),
-      searchParams: defaultSearchParams,
     });
 
     // Should truncate at word boundary, not exceed 160 chars
@@ -272,10 +314,17 @@ describe("generateMetadata", () => {
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "invalid" }),
-      searchParams: defaultSearchParams,
     });
 
     expect(metadata.title).toBe("Episodio nao encontrado");
+  });
+
+  it("propaga a falha de leitura", async () => {
+    vi.mocked(getEpisodeBySlug).mockRejectedValue(new Error("firestore down"));
+
+    await expect(
+      generateMetadata({ params: Promise.resolve({ slug: "test" }) })
+    ).rejects.toThrow("firestore down");
   });
 
   it("uses fallback og-image when no thumbnail", async () => {
@@ -284,7 +333,6 @@ describe("generateMetadata", () => {
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "test" }),
-      searchParams: defaultSearchParams,
     });
 
     const ogImages = metadata.openGraph?.images as Array<{ url: string }>;
@@ -300,7 +348,6 @@ describe("generateMetadata", () => {
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "test" }),
-      searchParams: defaultSearchParams,
     });
 
     expect(metadata.description).toBe(
@@ -314,7 +361,6 @@ describe("generateMetadata", () => {
 
     const metadata = await generateMetadata({
       params: Promise.resolve({ slug: "test" }),
-      searchParams: defaultSearchParams,
     });
 
     expect(metadata.twitter?.card).toBe("summary_large_image");

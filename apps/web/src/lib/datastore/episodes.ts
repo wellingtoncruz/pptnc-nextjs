@@ -2,6 +2,7 @@ import { unstable_cache } from "next/cache";
 import { FieldValue } from "@google-cloud/firestore";
 import { getFirestoreClient, COLLECTION_EPISODES, COLLECTION_TOPICS } from "./client";
 import { logger } from "@/lib/logger";
+import { withTimeout, FIRESTORE_READ_TIMEOUT_MS } from "./with-timeout";
 import { fetchYouTubeVisibilitySafe, type RealVisibility } from "@/lib/youtube/visibility";
 
 import type {
@@ -61,17 +62,28 @@ function visibilityToFirestoreValue(v: RealVisibility): "public" | "unlisted" | 
   return v === "private-or-deleted" ? "private" : v;
 }
 
+/**
+ * Lista pública de episódios. Falha de leitura lança erro, nunca devolve lista
+ * vazia: no build, o build falha e nada é publicado; na regeneração, o Next
+ * mantém a página anterior. Zero episódios públicos também lança, porque um
+ * site sem episódios nunca é o resultado certo (ex.: banco errado no build).
+ * `unstable_cache` não guarda o erro.
+ */
 async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
   try {
     const db = await getFirestoreClient();
 
     // Use select() to fetch only needed fields, excluding transcripts (~46MB -> ~2MB)
-    const snapshot = await db
-      .collection(COLLECTION_EPISODES)
-      .where("videoType", "==", "episode")
-      .orderBy("publishedAt", "desc")
-      .select(...EPISODE_LIST_FIELDS)
-      .get();
+    const snapshot = await withTimeout(
+      db
+        .collection(COLLECTION_EPISODES)
+        .where("videoType", "==", "episode")
+        .orderBy("publishedAt", "desc")
+        .select(...EPISODE_LIST_FIELDS)
+        .get(),
+      FIRESTORE_READ_TIMEOUT_MS,
+      "episodes.list"
+    );
 
     const docs = snapshot.docs;
 
@@ -83,6 +95,7 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
     // Runtime requests still reconcile against the live YouTube state.
     if (process.env.NEXT_PHASE === "phase-production-build") {
       const visible = docs.filter((doc) => doc.data().youtubePrivacyStatus === "public");
+      assertHasPublicEpisodes(visible.length, docs.length);
       return visible.map((doc) => mapDocumentToEpisode(doc.id, doc.data(), db, false));
     }
 
@@ -152,13 +165,22 @@ async function fetchAllEpisodesFromFirestore(): Promise<Episode[]> {
       return realVisibility.get(doc.id) === "public";
     });
 
+    assertHasPublicEpisodes(visible.length, docs.length);
     return visible.map((doc) => mapDocumentToEpisode(doc.id, doc.data(), db, false));
   } catch (error) {
-    logger.warn("Firestore not available, returning empty episodes", {
+    logger.error("Failed to load public episodes from Firestore", {
       service: "episodes",
       error: error instanceof Error ? error.message : String(error),
     });
-    return [];
+    throw error;
+  }
+}
+
+function assertHasPublicEpisodes(publicCount: number, totalDocs: number): void {
+  if (publicCount === 0) {
+    throw new Error(
+      `Nenhum episódio público na leitura do Firestore (${totalDocs} documentos lidos)`
+    );
   }
 }
 
@@ -174,7 +196,7 @@ const getCachedAllEpisodes = unstable_cache(
 
 /**
  * Fetches episodes sorted by publication date (newest first) with database-level pagination
- * Returns empty array if Firestore is not available (e.g., during build)
+ * Throws if Firestore cannot be read or there are no public episodes
  *
  * @param options - Optional parameters for the query
  * @returns Array of episodes sorted by publishedAt descending
@@ -198,7 +220,7 @@ export async function getEpisodes(
 /**
  * Gets the total count of full episodes using Firestore COUNT aggregation
  * This is O(1) - does not transfer document data, only the count
- * Returns 0 if Firestore is not available (e.g., during build)
+ * Throws if Firestore cannot be read or there are no public episodes
  *
  * @returns Total number of full episodes
  */
@@ -240,6 +262,9 @@ export async function getEpisodeBySlug(slug: string): Promise<Episode | null> {
  *
  * @param slug - The URL-friendly slug of the episode
  * @returns The episode with transcript if found, null otherwise
+ * @throws If Firestore cannot be read (list or document). If the document is
+ *   missing after the list was read, returns the list version (without
+ *   transcript) instead of throwing.
  */
 export async function getEpisodeBySlugWithTranscript(slug: string): Promise<Episode | null> {
   // First find the episode ID from cache (fast)
@@ -252,7 +277,7 @@ export async function getEpisodeBySlugWithTranscript(slug: string): Promise<Epis
   try {
     const db = await getFirestoreClient();
     const docRef = db.collection(COLLECTION_EPISODES).doc(cachedEpisode.youtubeId);
-    const doc = await docRef.get();
+    const doc = await withTimeout(docRef.get(), FIRESTORE_READ_TIMEOUT_MS, "episodes.get");
 
     if (!doc.exists) {
       return cachedEpisode; // Fallback to cached version
@@ -260,12 +285,12 @@ export async function getEpisodeBySlugWithTranscript(slug: string): Promise<Epis
 
     return mapDocumentToEpisode(doc.id, doc.data()!, db, true);
   } catch (error) {
-    logger.warn("Failed to fetch episode with transcript, using cached", {
+    logger.error("Failed to read episode with transcript", {
       service: "episodes",
       slug,
       error: error instanceof Error ? error.message : String(error),
     });
-    return cachedEpisode; // Fallback to cached version
+    throw error;
   }
 }
 
@@ -312,7 +337,11 @@ async function fetchAllTopicsFromFirestore(): Promise<string[]> {
   try {
     const db = await getFirestoreClient();
 
-    const snapshot = await db.collection(COLLECTION_TOPICS).get();
+    const snapshot = await withTimeout(
+      db.collection(COLLECTION_TOPICS).get(),
+      FIRESTORE_READ_TIMEOUT_MS,
+      "topics.list"
+    );
 
     return snapshot.docs
       .map((doc) => {
@@ -323,11 +352,12 @@ async function fetchAllTopicsFromFirestore(): Promise<string[]> {
       .filter((name): name is string => name !== null)
       .sort();
   } catch (error) {
-    logger.warn("Firestore not available for topics", {
+    // Lança em vez de devolver lista vazia.
+    logger.error("Failed to read topics from Firestore", {
       service: "episodes",
       error: error instanceof Error ? error.message : String(error),
     });
-    return [];
+    throw error;
   }
 }
 
@@ -352,9 +382,9 @@ export async function getAllTopics(): Promise<string[]> {
 
 /**
  * Fetches the most recent full episode (single record from cache)
- * Returns null if Firestore is not available (e.g., during build)
+ * Throws if Firestore cannot be read or there are no public episodes
  *
- * @returns The latest episode or null if no episodes exist
+ * @returns The latest public episode
  */
 export async function getLatestEpisode(): Promise<Episode | null> {
   const episodes = await getCachedAllEpisodes();
@@ -422,7 +452,7 @@ async function getRelatedByVector(
 
   // Read the current episode's summaryVector directly from Firestore
   const docRef = db.collection(COLLECTION_EPISODES).doc(currentEpisode.youtubeId);
-  const docSnap = await docRef.get();
+  const docSnap = await withTimeout(docRef.get(), FIRESTORE_READ_TIMEOUT_MS, "related.get");
 
   if (!docSnap.exists) return [];
 
@@ -446,7 +476,7 @@ async function getRelatedByVector(
       distanceMeasure: "COSINE",
     });
 
-  const snapshot = await vectorQuery.get();
+  const snapshot = await withTimeout(vectorQuery.get(), FIRESTORE_READ_TIMEOUT_MS, "related.nearest");
 
   // Map results, excluding the current episode
   const results: Episode[] = [];

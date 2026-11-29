@@ -325,4 +325,41 @@ describe("EpisodesPage", () => {
       expect(nextLink).toHaveAttribute("href", "/episodios?page=2&topic=Cloud");
     });
   });
+
+  // Falha de leitura vira erro, nunca listagem vazia.
+  describe("falha de leitura", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+    });
+
+    it("propaga o erro da lista de episódios", async () => {
+      mockGetEpisodes.mockRejectedValue(new Error("firestore down"));
+      mockGetEpisodesCount.mockResolvedValue(0);
+      mockGetAllTopics.mockResolvedValue([]);
+
+      await expect(EpisodesPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
+        "firestore down"
+      );
+    });
+
+    it("propaga o erro dos temas", async () => {
+      mockGetEpisodes.mockResolvedValue([]);
+      mockGetEpisodesCount.mockResolvedValue(0);
+      mockGetAllTopics.mockRejectedValue(new Error("topics timeout"));
+
+      await expect(EpisodesPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
+        "topics timeout"
+      );
+    });
+
+    it("propaga o erro do filtro por tema", async () => {
+      mockGetEpisodesByTopic.mockRejectedValue(new Error("firestore down"));
+      mockGetEpisodesCountByTopic.mockResolvedValue(0);
+      mockGetAllTopics.mockResolvedValue(["Cloud"]);
+
+      await expect(
+        EpisodesPage({ searchParams: Promise.resolve({ topic: "Cloud" }) })
+      ).rejects.toThrow("firestore down");
+    });
+  });
 });

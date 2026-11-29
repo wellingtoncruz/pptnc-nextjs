@@ -1,20 +1,13 @@
 import type { MetadataRoute } from "next";
 
 import { getEpisodes } from "@/lib/datastore/episodes";
-import { logger } from "@/lib/logger";
+import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
-  // Fetch episodes (same as generateStaticParams - no timeout needed)
-  let episodes: { slug: string; publishedAt: Date }[] = [];
-  try {
-    episodes = await getEpisodes();
-  } catch (error) {
-    logger.warn("Failed to fetch episodes for sitemap", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  // Falha de leitura propaga (o build falha). Nunca um sitemap sem episódios.
+  const episodes = await withTimeout(getEpisodes(), PAGE_DATA_TIMEOUT_MS, "sitemap");
 
   // For dynamic pages (home, episodes list), use the most recent episode date
   const latestEpisodeDate =

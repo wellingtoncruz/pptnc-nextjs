@@ -14,6 +14,7 @@ const mockWhere = vi.fn().mockReturnThis();
 const mockOrderBy = vi.fn().mockReturnThis();
 const mockSelect = vi.fn().mockReturnThis();
 const mockGet = vi.fn();
+const mockDocGet = vi.fn();
 const mockBatchUpdate = vi.fn();
 const mockBatchCommit = vi.fn().mockResolvedValue(undefined);
 
@@ -35,6 +36,7 @@ vi.mock("@google-cloud/firestore", () => {
           return this.collection();
         },
         get: () => mockGet(),
+        doc: (id: string) => ({ get: () => mockDocGet(id) }),
       };
     }
     batch() {
@@ -63,6 +65,7 @@ import {
   getEpisodes,
   getEpisodesCount,
   getEpisodeBySlug,
+  getEpisodeBySlugWithTranscript,
   getEpisodeByVideoId,
   getEpisodesByTopic,
   getEpisodesCountByTopic,
@@ -174,12 +177,10 @@ describe("getEpisodes", () => {
     expect(mockOrderBy).toHaveBeenCalledWith("publishedAt", "desc");
   });
 
-  it("returns empty array when no episodes exist", async () => {
+  it("lança quando a leitura volta sem nenhum episódio", async () => {
     mockGet.mockResolvedValue({ docs: [], empty: true });
 
-    const episodes = await getEpisodes();
-
-    expect(episodes).toEqual([]);
+    await expect(getEpisodes()).rejects.toThrow(/Nenhum episódio público/);
   });
 
   it("maps document fields correctly", async () => {
@@ -235,12 +236,24 @@ describe("getEpisodes", () => {
     expect(episodes[0].title).toBe("Episode 5");
   });
 
-  it("returns empty array when Firestore throws error", async () => {
+  it("propaga o erro quando o Firestore falha", async () => {
     mockGet.mockRejectedValue(new Error("Connection failed"));
 
-    const episodes = await getEpisodes();
+    await expect(getEpisodes()).rejects.toThrow("Connection failed");
+  });
 
-    expect(episodes).toEqual([]);
+  it("falha em 9 s quando o Firestore não responde (banco travado)", async () => {
+    vi.useFakeTimers();
+    try {
+      mockGet.mockReturnValueOnce(new Promise(() => {}));
+
+      const result = getEpisodes();
+      const assertion = expect(result).rejects.toThrow(/episodes\.list: sem resposta em 9000 ms/);
+      await vi.advanceTimersByTimeAsync(9_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -265,12 +278,10 @@ describe("getEpisodesCount", () => {
     expect(count).toBe(5);
   });
 
-  it("returns 0 when Firestore throws error", async () => {
+  it("propaga o erro quando o Firestore falha", async () => {
     mockGet.mockRejectedValue(new Error("Connection failed"));
 
-    const count = await getEpisodesCount();
-
-    expect(count).toBe(0);
+    await expect(getEpisodesCount()).rejects.toThrow("Connection failed");
   });
 });
 
@@ -449,6 +460,100 @@ describe("getAllTopics", () => {
 
     expect(topics).toContain("fallback-topic");
   });
+
+  it("propaga o erro quando o Firestore falha", async () => {
+    mockGet.mockRejectedValue(new Error("Connection failed"));
+
+    await expect(getAllTopics()).rejects.toThrow("Connection failed");
+  });
+
+  it("falha em 9 s quando os temas não respondem", async () => {
+    vi.useFakeTimers();
+    try {
+      mockGet.mockReturnValueOnce(new Promise(() => {}));
+
+      const result = getAllTopics();
+      const assertion = expect(result).rejects.toThrow(/topics\.list: sem resposta em 9000 ms/);
+      await vi.advanceTimersByTimeAsync(9_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("getEpisodeBySlugWithTranscript", () => {
+  afterEach(() => {
+    mockDocGet.mockReset();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetFirestoreClient();
+    mockVisibilitySafe.mockResolvedValue(new Map());
+  });
+
+  async function slugOfListedEpisode(): Promise<string> {
+    mockGet.mockResolvedValue({ docs: [createMockDocument()], empty: false });
+    const [episode] = await getEpisodes();
+    return episode.slug;
+  }
+
+  it("devolve o episódio com transcrição", async () => {
+    const slug = await slugOfListedEpisode();
+    const doc = createMockDocument();
+    mockDocGet.mockResolvedValue({ exists: true, ...doc });
+
+    const episode = await getEpisodeBySlugWithTranscript(slug);
+
+    expect(mockDocGet).toHaveBeenCalledWith("0dexQ7BDHME");
+    expect(episode?.transcriptSrt).toContain("00:00:00,300");
+  });
+
+  it("devolve null quando o slug não está na lista", async () => {
+    mockGet.mockResolvedValue({ docs: [createMockDocument()], empty: false });
+
+    expect(await getEpisodeBySlugWithTranscript("nao-existe")).toBeNull();
+    expect(mockDocGet).not.toHaveBeenCalled();
+  });
+
+  it("documento ausente depois da lista: devolve a versão da lista, como antes", async () => {
+    const slug = await slugOfListedEpisode();
+    mockDocGet.mockResolvedValue({ exists: false, id: "0dexQ7BDHME", data: () => undefined });
+
+    const episode = await getEpisodeBySlugWithTranscript(slug);
+
+    expect(episode?.id).toBe("0dexQ7BDHME");
+    expect(episode?.transcriptSrt).toBeUndefined();
+  });
+
+  it("lança quando a leitura do documento falha (não volta sem transcrição)", async () => {
+    const slug = await slugOfListedEpisode();
+    mockDocGet.mockRejectedValue(new Error("UNAVAILABLE"));
+
+    await expect(getEpisodeBySlugWithTranscript(slug)).rejects.toThrow("UNAVAILABLE");
+  });
+
+  it("lança quando a lista não pode ser lida", async () => {
+    mockGet.mockRejectedValue(new Error("Connection failed"));
+
+    await expect(getEpisodeBySlugWithTranscript("qualquer")).rejects.toThrow("Connection failed");
+  });
+
+  it("falha em 9 s quando o documento não responde", async () => {
+    const slug = await slugOfListedEpisode();
+    vi.useFakeTimers();
+    try {
+      mockDocGet.mockReturnValueOnce(new Promise(() => {}));
+
+      const result = getEpisodeBySlugWithTranscript(slug);
+      const assertion = expect(result).rejects.toThrow(/episodes\.get: sem resposta em 9000 ms/);
+      await vi.advanceTimersByTimeAsync(9_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("getLatestEpisode", () => {
@@ -480,20 +585,16 @@ describe("getLatestEpisode", () => {
     expect(episode?.id).toBe("latest");
   });
 
-  it("returns null when no episodes exist", async () => {
+  it("lança quando não há nenhum episódio público", async () => {
     mockGet.mockResolvedValue({ docs: [], empty: true });
 
-    const episode = await getLatestEpisode();
-
-    expect(episode).toBeNull();
+    await expect(getLatestEpisode()).rejects.toThrow(/Nenhum episódio público/);
   });
 
-  it("returns null when Firestore throws error", async () => {
+  it("propaga o erro quando o Firestore falha", async () => {
     mockGet.mockRejectedValue(new Error("Connection failed"));
 
-    const episode = await getLatestEpisode();
-
-    expect(episode).toBeNull();
+    await expect(getLatestEpisode()).rejects.toThrow("Connection failed");
   });
 });
 
@@ -633,6 +734,53 @@ describe("getRelatedEpisodes", () => {
     // Default: no candidates (all docs are public in Firestore in the existing tests).
     // The reconciler tests below override this with explicit scenarios.
     mockVisibilitySafe.mockResolvedValue(new Map());
+  });
+
+  it("cai nos relacionados por tema quando a busca por semelhança falha, como antes", async () => {
+    const docs = [
+      createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+      createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "other"),
+    ];
+    mockGet.mockResolvedValue({ docs, empty: false });
+    const episodes = await getEpisodes();
+    const currentEpisode = episodes.find((e) => e.id === "current")!;
+    mockDocGet.mockRejectedValueOnce(new Error("UNAVAILABLE"));
+
+    try {
+      const related = await getRelatedEpisodes(currentEpisode, 4);
+
+      expect(mockDocGet).toHaveBeenCalledWith("current");
+      expect(related.map((e) => e.id)).toEqual(["other"]);
+    } finally {
+      mockDocGet.mockReset();
+    }
+  });
+
+  it("cai nos relacionados por tema em 9 s quando a busca por semelhança não responde", async () => {
+    const docs = [
+      createMockDocument({ topics: ["tech"], publishedAt: "2022-01-01T00:00:00Z" }, "current"),
+      createMockDocument({ topics: ["tech"], publishedAt: "2022-01-02T00:00:00Z" }, "other"),
+    ];
+    mockGet.mockResolvedValue({ docs, empty: false });
+    const episodes = await getEpisodes();
+    const currentEpisode = episodes.find((e) => e.id === "current")!;
+
+    vi.useFakeTimers();
+    try {
+      mockDocGet.mockReturnValueOnce(new Promise(() => {}));
+
+      let related: Awaited<ReturnType<typeof getRelatedEpisodes>> | undefined;
+      const pending = getRelatedEpisodes(currentEpisode, 4).then((r) => (related = r));
+      await vi.advanceTimersByTimeAsync(8_999);
+      expect(related).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+
+      expect(related?.map((e) => e.id)).toEqual(["other"]);
+    } finally {
+      vi.useRealTimers();
+      mockDocGet.mockReset();
+    }
   });
 
   it("returns episodes with shared topics sorted by number of shared topics", async () => {
@@ -850,6 +998,7 @@ describe("getEpisodes — visibility reconciliation", () => {
 
   it("hides unlisted videos even when YouTube confirms unlisted", async () => {
     const docs = [
+      createMockDocument({ youtubePrivacyStatus: "public" }, "pub"),
       createMockDocument({ youtubePrivacyStatus: "unlisted" }, "unl"),
     ];
     mockGet.mockResolvedValue({ docs, empty: false });
@@ -857,7 +1006,17 @@ describe("getEpisodes — visibility reconciliation", () => {
 
     const episodes = await getEpisodes();
 
-    expect(episodes).toHaveLength(0);
+    expect(episodes.map((e) => e.id)).toEqual(["pub"]);
+  });
+
+  it("lança quando nenhum episódio sobra público depois da reconciliação", async () => {
+    const docs = [
+      createMockDocument({ youtubePrivacyStatus: "unlisted" }, "unl"),
+    ];
+    mockGet.mockResolvedValue({ docs, empty: false });
+    mockVisibilitySafe.mockResolvedValue(new Map([["unl", "unlisted"]]));
+
+    await expect(getEpisodes()).rejects.toThrow(/Nenhum episódio público/);
   });
 
   it("hides candidates conservatively when YouTube fetch fails (empty map)", async () => {
@@ -888,6 +1047,7 @@ describe("getEpisodes — visibility reconciliation", () => {
 
   it("does not call commit when no doc actually diverged from YouTube", async () => {
     const docs = [
+      createMockDocument({ youtubePrivacyStatus: "public" }, "pub"),
       createMockDocument({ youtubePrivacyStatus: "private" }, "still-private"),
     ];
     mockGet.mockResolvedValue({ docs, empty: false });
@@ -932,5 +1092,15 @@ describe("getEpisodes — SSG build phase skips reconciliation", () => {
     expect(mockBatchCommit).not.toHaveBeenCalled();
     // Build trusts Firestore: only youtubePrivacyStatus === 'public' passes.
     expect(episodes.map((e) => e.id)).toEqual(["pub"]);
+  });
+
+  it("lança no build quando nenhum documento é público (o build falha)", async () => {
+    const docs = [
+      createMockDocument({ youtubePrivacyStatus: "unlisted" }, "unl"),
+      createMockDocument({ youtubePrivacyStatus: "private" }, "priv"),
+    ];
+    mockGet.mockResolvedValue({ docs, empty: false });
+
+    await expect(getEpisodes()).rejects.toThrow(/Nenhum episódio público/);
   });
 });

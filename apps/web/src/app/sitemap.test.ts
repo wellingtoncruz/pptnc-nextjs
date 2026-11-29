@@ -147,13 +147,10 @@ describe("sitemap", () => {
     expect(sugerirPauta?.lastModified).toEqual(fixedDate);
   });
 
-  it("handles datastore errors gracefully", async () => {
+  // No build, o build falha; nunca um sitemap sem episódios.
+  it("propaga a falha de leitura", async () => {
     vi.mocked(getEpisodes).mockRejectedValue(new Error("Datastore unavailable"));
 
-    const result = await sitemap();
-
-    // Should still return static pages
-    expect(result).toHaveLength(5);
-    expect(result[0].url).toContain("pptnaocompila.com.br");
+    await expect(sitemap()).rejects.toThrow("Datastore unavailable");
   });
 });

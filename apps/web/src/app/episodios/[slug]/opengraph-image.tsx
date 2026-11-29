@@ -1,5 +1,6 @@
 import { ImageResponse } from "next/og";
-import { getEpisodeBySlug } from "@/lib/datastore/episodes";
+import { getEpisodeBySlug, getEpisodes } from "@/lib/datastore/episodes";
+import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
 // Image metadata
 export const alt = "PPT Não Compila - Episódio";
@@ -12,13 +13,26 @@ export const contentType = "image/png";
 // Revalidate with the page
 export const revalidate = 3600;
 
+/**
+ * Uma imagem por episódio, pré-gerada no build. A rota de imagem não herda o
+ * `generateStaticParams` da página; sem este, seria montada a cada visita.
+ */
+export async function generateStaticParams(): Promise<{ slug: string }[]> {
+  const episodes = await getEpisodes();
+  return episodes.map((episode) => ({ slug: episode.slug }));
+}
+
 interface Props {
   params: Promise<{ slug: string }>;
 }
 
 export default async function OGImage({ params }: Props) {
   const { slug } = await params;
-  const episode = await getEpisodeBySlug(slug);
+  const episode = await withTimeout(
+    getEpisodeBySlug(slug),
+    PAGE_DATA_TIMEOUT_MS,
+    `episode-og-image ${slug}`
+  );
 
   // Fallback if episode not found
   const title = episode?.title || "Episódio não encontrado";

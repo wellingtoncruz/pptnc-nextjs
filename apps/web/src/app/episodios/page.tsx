@@ -11,8 +11,7 @@ import {
   getEpisodesCountByTopic,
   getAllTopics,
 } from "@/lib/datastore/episodes";
-
-import { logger } from "@/lib/logger";
+import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
 import type { Metadata } from "next";
 import type { Episode } from "@/types";
@@ -55,34 +54,23 @@ export default async function EpisodesPage({ searchParams }: EpisodesPageProps) 
   const offset = (page - 1) * EPISODES_PER_PAGE;
   const activeTopic = params.topic;
 
-  let episodes: Episode[] = [];
-  let totalCount = 0;
-  let topics: string[] = [];
-
-  try {
-    // Execute ALL queries in parallel for maximum performance
-    if (activeTopic) {
-      // Filtered by topic - 3 parallel queries
-      [episodes, totalCount, topics] = await Promise.all([
-        getEpisodesByTopic(activeTopic, { limit: EPISODES_PER_PAGE, offset }),
-        getEpisodesCountByTopic(activeTopic),
-        getAllTopics(),
-      ]);
-    } else {
-      // All episodes - 3 parallel queries
-      [episodes, totalCount, topics] = await Promise.all([
-        getEpisodes({ limit: EPISODES_PER_PAGE, offset }),
-        getEpisodesCount(),
-        getAllTopics(),
-      ]);
-    }
-  } catch (error) {
-    logger.error("Failed to fetch episodes", {
-      page,
-      activeTopic,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  // Falha de leitura propaga e a página responde erro, nunca uma listagem
+  // vazia. Execute ALL queries in parallel for maximum performance.
+  const [episodes, totalCount, topics]: [Episode[], number, string[]] = await withTimeout(
+    activeTopic
+      ? Promise.all([
+          getEpisodesByTopic(activeTopic, { limit: EPISODES_PER_PAGE, offset }),
+          getEpisodesCountByTopic(activeTopic),
+          getAllTopics(),
+        ])
+      : Promise.all([
+          getEpisodes({ limit: EPISODES_PER_PAGE, offset }),
+          getEpisodesCount(),
+          getAllTopics(),
+        ]),
+    PAGE_DATA_TIMEOUT_MS,
+    "episodios"
+  );
 
   const totalPages = Math.ceil(totalCount / EPISODES_PER_PAGE) || 1;
   const hasNextPage = page < totalPages;

@@ -6,9 +6,7 @@ import { EpisodeCard } from "@/components/episode/episode-card";
 import { SubscriptionCta } from "@/components/episode/subscription-cta";
 import { FeaturedEpisodeHero } from "@/components/home/featured-episode-hero";
 import { getEpisodes, getLatestEpisode } from "@/lib/datastore/episodes";
-import { logger } from "@/lib/logger";
-
-import type { Episode } from "@/types";
+import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
@@ -20,28 +18,25 @@ export const metadata: Metadata = {
 
 // SSG with ISR - revalidate every hour
 export const revalidate = 3600;
+// O build falha se a rota deixar de ser estática, em vez de virar dinâmica em silêncio.
+export const dynamic = "error";
 
 export default async function HomePage() {
-  let latestEpisode: Episode | null = null;
-  let recentEpisodes: Episode[] = [];
-
-  try {
-    const [latest, episodes] = await Promise.all([
+  // Falha de leitura propaga: no build, o build falha; na regeneração, o Next
+  // mantém a página anterior. Nunca uma home vazia.
+  const [latestEpisode, episodes] = await withTimeout(
+    Promise.all([
       getLatestEpisode(),
       getEpisodes({ limit: 9 }), // Get 9 to have 8 after filtering out latest
-    ]);
+    ]),
+    PAGE_DATA_TIMEOUT_MS,
+    "home"
+  );
 
-    latestEpisode = latest;
-    // Filter out the latest from recent list to avoid duplication
-    recentEpisodes = episodes
-      .filter((ep) => ep.id !== latestEpisode?.id)
-      .slice(0, 8);
-  } catch (error) {
-    // Datastore not available - show empty state
-    logger.error("Failed to fetch episodes for home page", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  // Filter out the latest from recent list to avoid duplication
+  const recentEpisodes = episodes
+    .filter((ep) => ep.id !== latestEpisode?.id)
+    .slice(0, 8);
 
   return (
     <Container className="py-8 lg:py-12">

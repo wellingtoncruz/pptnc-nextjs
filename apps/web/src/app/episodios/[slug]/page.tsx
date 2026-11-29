@@ -13,14 +13,11 @@ import {
 } from "@/lib/datastore/episodes";
 import { getChaptersByVideoId } from "@/lib/datastore/chunks";
 import { resolveSpotifyUrl } from "@/lib/spotify/resolve-url";
+import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
 interface EpisodePageProps {
   params: Promise<{
     slug: string;
-  }>;
-  searchParams: Promise<{
-    t?: string;
-    tab?: string;
   }>;
 }
 
@@ -39,6 +36,12 @@ export async function generateStaticParams(): Promise<{ slug: string }[]> {
 export const revalidate = 3600;
 
 /**
+ * O build falha se a rota deixar de ser estática, em vez de virar dinâmica em
+ * silêncio. Slug novo continua gerado sob demanda (dynamicParams padrão).
+ */
+export const dynamic = "error";
+
+/**
  * Generate dynamic metadata for SEO
  * Sets og:title, og:description, og:image from episode data
  */
@@ -46,7 +49,11 @@ export async function generateMetadata({
   params,
 }: EpisodePageProps): Promise<Metadata> {
   const { slug } = await params;
-  const episode = await getEpisodeBySlug(slug);
+  const episode = await withTimeout(
+    getEpisodeBySlug(slug),
+    PAGE_DATA_TIMEOUT_MS,
+    `episode-metadata ${slug}`
+  );
 
   if (!episode) {
     return { title: "Episodio nao encontrado" };
@@ -101,32 +108,11 @@ export async function generateMetadata({
  * Displays full episode information including title, description, thumbnail,
  * publication date, duration, and topics
  */
-export default async function EpisodePage({
-  params,
-  searchParams,
-}: EpisodePageProps) {
-  const { slug } = await params;
-  const { t, tab } = await searchParams;
+async function loadEpisodePageData(slug: string) {
   const episode = await getEpisodeBySlugWithTranscript(slug);
-
   if (!episode) {
-    notFound();
+    return null;
   }
-
-
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
-  const episodeUrl = `${baseUrl}/episodios/${episode.slug}`;
-
-  // Parse and validate query params for deep linking
-  const parsedTimestamp = t ? parseInt(t, 10) : undefined;
-  const initialTimestamp = parsedTimestamp !== undefined && !Number.isNaN(parsedTimestamp) && parsedTimestamp >= 0
-    ? parsedTimestamp
-    : undefined;
-
-  const validTabs = ["descricao", "capitulos", "transcricao"] as const;
-  const initialTab = tab && validTabs.includes(tab as typeof validTabs[number])
-    ? (tab as typeof validTabs[number])
-    : undefined;
 
   // Fetch related episodes, chapters, and resolve Spotify URL in parallel
   const [relatedEpisodes, chapters, resolvedSpotifyUrl] = await Promise.all([
@@ -134,6 +120,31 @@ export default async function EpisodePage({
     getChaptersByVideoId(episode.youtubeId),
     resolveSpotifyUrl(episode.spotifyUrl),
   ]);
+
+  return { episode, relatedEpisodes, chapters, resolvedSpotifyUrl };
+}
+
+export default async function EpisodePage({ params }: EpisodePageProps) {
+  // A página não lê parâmetros da URL no servidor: ler tornaria a rota
+  // dinâmica (montada a cada visita). O link `?t=&tab=` é lido no navegador
+  // (`parseEpisodeDeepLink`, no `EpisodeYouTubeWrapper`).
+  const { slug } = await params;
+
+  // Teto para a carga de dados da página inteira; falha de leitura propaga.
+  const data = await withTimeout(
+    loadEpisodePageData(slug),
+    PAGE_DATA_TIMEOUT_MS,
+    `episode-page ${slug}`
+  );
+
+  if (!data) {
+    notFound();
+  }
+
+  const { episode, relatedEpisodes, chapters, resolvedSpotifyUrl } = data;
+
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
+  const episodeUrl = `${baseUrl}/episodios/${episode.slug}`;
 
   const resolvedEpisode = resolvedSpotifyUrl !== episode.spotifyUrl
     ? { ...episode, spotifyUrl: resolvedSpotifyUrl }
@@ -148,8 +159,6 @@ export default async function EpisodePage({
           episodeUrl={episodeUrl}
           relatedEpisodes={relatedEpisodes}
           chapters={chapters}
-          initialTimestamp={initialTimestamp}
-          initialTab={initialTab}
         />
       </Container>
     </>
