@@ -428,4 +428,93 @@ describe("EpisodeYouTubeWrapper", () => {
       expect(screen.queryByRole("navigation", { name: /anterior e próximo/i })).toBeNull();
     });
   });
+
+  describe("story 33.6: texto revisado", () => {
+    const sitePackage = {
+      summary: "Resumo revisado do episódio sobre arquitetura.",
+      keyPoints: [
+        { time: 192, text: "Primeiro ponto revisado" },
+        { time: 700, text: "Segundo ponto revisado" },
+      ],
+      guestsText: "Texto revisado sobre a convidada.",
+    };
+    const withPackage = {
+      ...mockEpisode,
+      guests: [{ name: "Maria Convidada" }],
+      sitePackage,
+    } as unknown as Episode;
+
+    function serverHtml(episode: Episode): string {
+      return renderToString(
+        <EpisodeYouTubeWrapper
+          episode={episode}
+          transcriptParagraphs={mockParagraphs}
+          episodeUrl="https://example.com/episodios/test-episode"
+        />
+      );
+    }
+
+    it("posição A: convidados com o texto abaixo dos nomes, ações, Sobre este episódio, depois as abas", () => {
+      const html = serverHtml(withPackage);
+      const guestName = html.indexOf("Maria Convidada");
+      const guestsText = html.indexOf("Texto revisado sobre a convidada.");
+      const actions = html.indexOf("Copiar link do episódio");
+      const about = html.indexOf("Sobre este episódio");
+      const summary = html.indexOf("Resumo revisado do episódio sobre arquitetura.");
+      const keyPoints = html.indexOf("Pontos principais");
+      const firstPoint = html.indexOf("Primeiro ponto revisado");
+      // A barra das abas de conteúdo (a do player, no cabeçalho, vem antes)
+      const tabs = html.indexOf("Test episode description");
+
+      expect(guestName).toBeGreaterThan(-1);
+      expect(guestsText).toBeGreaterThan(guestName);
+      expect(actions).toBeGreaterThan(guestsText);
+      expect(about).toBeGreaterThan(actions);
+      expect(summary).toBeGreaterThan(about);
+      expect(keyPoints).toBeGreaterThan(summary);
+      expect(firstPoint).toBeGreaterThan(keyPoints);
+      expect(tabs).toBeGreaterThan(firstPoint);
+    });
+
+    it("a aba Descrição continua com a descrição do YouTube", () => {
+      render(
+        <EpisodeYouTubeWrapper
+          episode={withPackage}
+          episodeUrl="https://example.com/episodios/test-episode"
+        />
+      );
+      const panel = screen.getByRole("tabpanel", { name: /descrição/i });
+      expect(panel).toHaveTextContent("Test episode description");
+      expect(panel).not.toHaveTextContent("Resumo revisado");
+    });
+
+    it("o texto fica fora de painel de aba e de elemento oculto", () => {
+      render(
+        <EpisodeYouTubeWrapper
+          episode={withPackage}
+          episodeUrl="https://example.com/episodios/test-episode"
+        />
+      );
+      for (const text of [
+        "Resumo revisado do episódio sobre arquitetura.",
+        "Primeiro ponto revisado",
+        "Texto revisado sobre a convidada.",
+      ]) {
+        const node = screen.getByText(text);
+        expect(node.closest('[role="tabpanel"]')).toBeNull();
+        expect(node.closest("[hidden]")).toBeNull();
+        expect(node.closest('[aria-hidden="true"]')).toBeNull();
+      }
+    });
+
+    it("sem pacote, o HTML é igual ao de antes (sem Sobre este episódio)", () => {
+      const without = { ...withPackage, sitePackage: undefined } as unknown as Episode;
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { sitePackage: _pkg, ...absent } = withPackage;
+      const html = serverHtml(without);
+      expect(html).not.toContain("Sobre este episódio");
+      expect(html).not.toContain("Pontos principais");
+      expect(html).toBe(serverHtml(absent as Episode));
+    });
+  });
 });

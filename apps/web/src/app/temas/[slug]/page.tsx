@@ -4,6 +4,7 @@ import { Container } from "@/components/layout/container";
 import { EpisodeCard } from "@/components/episode/episode-card";
 import { TopicFilter } from "@/components/episode/topic-filter";
 import { DEFAULT_SOCIAL_IMAGE } from "@/lib/constants";
+import { toParagraphs } from "@/lib/paragraphs";
 import { getEpisodesByTopic, getTopicsWithEpisodes } from "@/lib/datastore/episodes";
 import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
 
@@ -89,6 +90,14 @@ export default async function TopicPage({ params }: TopicPageProps) {
       <header>
         <h1 className="text-3xl font-bold text-primary">{topic.name}</h1>
         <p className="mt-2 text-muted-foreground">{episodesLabel(episodes.length)}</p>
+        {/* Story 33.6: introdução do tema, só quando Revisada na IAra */}
+        {topic.intro && (
+          <div className="mt-4 max-w-3xl space-y-3" data-topic-intro="">
+            {toParagraphs(topic.intro).map((paragraph, index) => (
+              <p key={index}>{paragraph}</p>
+            ))}
+          </div>
+        )}
       </header>
 
       <section className="mt-6" aria-label="Filtros">

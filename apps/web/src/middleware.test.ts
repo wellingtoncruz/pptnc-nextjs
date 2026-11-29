@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { NextRequest } from "next/server";
 
-import { middleware } from "./middleware";
+import { isRateLimitedPath, middleware } from "./middleware";
 
 const BASE = "https://pptnaocompila.com.br";
 
@@ -72,5 +72,15 @@ describe("middleware: paginação antiga (33.24)", () => {
     const response = await run(path);
     expect(response.headers.get("location")).toBeNull();
     expect(response.status).toBe(200);
+  });
+});
+
+describe("middleware: limite de pedidos (33.6)", () => {
+  it("/api/revalidate fica fora do limite (a rota exige chave)", () => {
+    expect(isRateLimitedPath("/api/revalidate")).toBe(false);
+  });
+
+  it.each(["/api", "/api/outra", "/contato", "/sugerir-pauta"])("%s segue limitado", (path) => {
+    expect(isRateLimitedPath(path)).toBe(true);
   });
 });

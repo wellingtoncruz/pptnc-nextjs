@@ -9,7 +9,13 @@ import { formatTimestamp } from "@/lib/transcript";
 /**
  * Source of timestamp click for analytics categorization
  */
-export type TimestampClickSource = "transcript" | "chapters" | "related" | "share";
+export type TimestampClickSource =
+  | "transcript"
+  | "chapters"
+  | "related"
+  | "share"
+  /** Pontos principais do texto revisado (story 33.6) */
+  | "key_points";
 
 /**
  * Checks if the user has enabled Do Not Track in their browser

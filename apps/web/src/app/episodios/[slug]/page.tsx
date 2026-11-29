@@ -97,7 +97,11 @@ export async function generateMetadata({
     return lastSpace > 0 ? truncated.substring(0, lastSpace) : truncated;
   };
 
+  // Story 33.6: com pacote Revisado, a descrição declarada (meta, Open Graph e
+  // Twitter) são os primeiros 160 caracteres do resumo; sem ele, a do YouTube.
+  const summary = episode.sitePackage?.summary.replace(/\s+/g, " ").trim();
   const description =
+    (summary && truncateAtWord(summary, 160)) ||
     (episode.description && truncateAtWord(episode.description, 160)) ||
     `Assista ao episodio ${episode.title} do PPT Nao Compila`;
 

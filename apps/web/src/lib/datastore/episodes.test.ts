@@ -99,6 +99,7 @@ import {
   clearTopicsCache,
   getRelatedEpisodes,
   getAdjacentEpisodes,
+  fetchAllTopicsFromFirestore,
 } from "./episodes";
 
 // Sample mock document factory - matches Firestore document structure
@@ -1817,5 +1818,110 @@ describe("33.25: avisos de slug na lista pública", () => {
     await getEpisodes();
 
     expect(slugWarnings()).toEqual([]);
+  });
+});
+
+describe("story 33.6: pacote do episódio e introdução do tema", () => {
+  const reviewedPackage = {
+    status: "reviewed",
+    summary: "Resumo revisado.",
+    keyPoints: [{ time: 60, text: "Ponto" }],
+    guestsText: "Sobre os convidados.",
+    generatedAt: { toDate: () => new Date("2026-11-28T10:00:00Z") },
+    reviewedAt: { toDate: () => new Date("2026-11-28T11:00:00Z") },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetFirestoreClient();
+    mockVisibilitySafe.mockResolvedValue(new Map());
+  });
+
+  afterEach(() => {
+    mockDocGet.mockReset();
+  });
+
+  async function episodeWithDoc(docOverrides: Record<string, unknown>) {
+    mockGet.mockResolvedValue({ docs: [createMockDocument()], empty: false });
+    const [listed] = await getEpisodes();
+    mockDocGet.mockResolvedValue({ exists: true, ...createMockDocument(docOverrides) });
+    return getEpisodeBySlugWithTranscript(listed.slug);
+  }
+
+  it("pacote Revisado: o episódio da página carrega resumo, pontos e texto dos convidados", async () => {
+    const episode = await episodeWithDoc({ sitePackage: reviewedPackage });
+    expect(episode?.sitePackage).toEqual({
+      summary: "Resumo revisado.",
+      keyPoints: [{ time: 60, text: "Ponto" }],
+      guestsText: "Sobre os convidados.",
+    });
+  });
+
+  it("pacote em Rascunho: o episódio é igual ao de um episódio sem pacote", async () => {
+    const draft = await episodeWithDoc({ sitePackage: { ...reviewedPackage, status: "draft" } });
+    const without = await episodeWithDoc({});
+    expect(draft).not.toHaveProperty("sitePackage");
+    expect(draft).toEqual(without);
+  });
+
+  it("pacote Revisado malformado: episódio como sem pacote e aviso no log", async () => {
+    const episode = await episodeWithDoc({ sitePackage: { ...reviewedPackage, summary: 1 } });
+    expect(episode).not.toHaveProperty("sitePackage");
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("sitePackage ignorado"),
+      expect.objectContaining({ videoId: "0dexQ7BDHME" })
+    );
+  });
+
+  it("a lista pública não carrega o pacote (só a leitura do documento inteiro)", async () => {
+    mockGet.mockResolvedValue({
+      docs: [createMockDocument({ sitePackage: reviewedPackage })],
+      empty: false,
+    });
+    const [listed] = await getEpisodes();
+    expect(listed).not.toHaveProperty("sitePackage");
+    expect(mockSelect.mock.calls[0]).not.toContain("sitePackage");
+  });
+
+  function topicDoc(name: string, siteIntro?: unknown) {
+    return { id: name, data: () => ({ name, ...(siteIntro ? { siteIntro } : {}) }) };
+  }
+
+  function mockTopicsAndEpisodes(topicDocs: ReturnType<typeof topicDoc>[]) {
+    mockGet.mockImplementation((path?: string) =>
+      Promise.resolve(
+        path?.endsWith("/topics")
+          ? { docs: topicDocs, empty: topicDocs.length === 0 }
+          : {
+              docs: [createMockDocument({ topics: ["Gestão", "Cloud"] }, "a")],
+              empty: false,
+            }
+      )
+    );
+  }
+
+  it("tema com introdução Revisada carrega o texto; Rascunho e ausente não", async () => {
+    mockTopicsAndEpisodes([
+      topicDoc("Gestão", { status: "reviewed", text: "Introdução de gestão." }),
+      topicDoc("Cloud", { status: "draft", text: "Rascunho de cloud." }),
+    ]);
+
+    const topics = await getTopicsWithEpisodes();
+
+    expect(topics.find((t) => t.name === "Gestão")?.intro).toBe("Introdução de gestão.");
+    expect(topics.find((t) => t.name === "Cloud")).not.toHaveProperty("intro");
+  });
+
+  it("getAllTopics continua devolvendo só os nomes", async () => {
+    mockTopicsAndEpisodes([
+      topicDoc("Gestão", { status: "reviewed", text: "Introdução de gestão." }),
+      topicDoc("Cloud"),
+    ]);
+    await expect(getAllTopics()).resolves.toEqual(["Cloud", "Gestão"]);
+  });
+
+  it("fetchAllTopicsFromFirestore lê sem cache e lança na falha", async () => {
+    mockGet.mockRejectedValue(new Error("UNAVAILABLE"));
+    await expect(fetchAllTopicsFromFirestore()).rejects.toThrow("UNAVAILABLE");
   });
 });

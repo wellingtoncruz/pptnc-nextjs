@@ -546,3 +546,73 @@ describe("generateMetadata", () => {
     expect(metadata.twitter?.title).toBe(mockEpisode.title);
   });
 });
+
+describe("story 33.6: texto revisado na página e na descrição declarada", () => {
+  const summary =
+    "Neste episódio falamos de arquitetura de software em empresas grandes, dos erros mais comuns na adoção de microsserviços e de como medir se a mudança valeu a pena para o time e para o negócio.";
+  const sitePackage = {
+    summary,
+    keyPoints: [{ time: 192, text: "Quando microsserviços não valem a pena" }],
+    guestsText: "A convidada lidera a engenharia de uma fintech.",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("com pacote Revisado: meta, Open Graph e Twitter usam os primeiros 160 caracteres do resumo, cortados em fim de palavra", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(
+      createMockEpisode({ sitePackage })
+    );
+
+    const metadata = await generateMetadata({ params: Promise.resolve({ slug: "test-episode" }) });
+
+    const expected = summary.substring(0, summary.substring(0, 160).lastIndexOf(" "));
+    expect(metadata.description).toBe(expected);
+    expect(metadata.description!.length).toBeLessThanOrEqual(160);
+    expect(metadata.openGraph?.description).toBe(expected);
+    expect(metadata.twitter?.description).toBe(expected);
+  });
+
+  it("resumo curto com quebras de linha vira uma linha só na descrição", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(
+      createMockEpisode({ sitePackage: { ...sitePackage, summary: "Primeira frase.\n\nSegunda frase." } })
+    );
+
+    const metadata = await generateMetadata({ params: Promise.resolve({ slug: "test-episode" }) });
+
+    expect(metadata.description).toBe("Primeira frase. Segunda frase.");
+  });
+
+  it("sem pacote Revisado: os três seguem com a descrição do YouTube", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(createMockEpisode());
+
+    const metadata = await generateMetadata({ params: Promise.resolve({ slug: "test-episode" }) });
+
+    expect(metadata.description).toBe("This is a test description for the episode.");
+    expect(metadata.openGraph?.description).toBe("This is a test description for the episode.");
+    expect(metadata.twitter?.description).toBe("This is a test description for the episode.");
+  });
+
+  it("a página mostra resumo, pontos e texto dos convidados; dados estruturados com o resumo inteiro", async () => {
+    vi.mocked(getEpisodeBySlugWithTranscript).mockResolvedValue(
+      createMockEpisode({ sitePackage, guests: [{ name: "Ana" }] })
+    );
+
+    const Page = await EpisodePage({ params: Promise.resolve({ slug: "test-episode" }) });
+    const { container } = render(Page);
+
+    expect(screen.getByRole("heading", { level: 2, name: "Sobre este episódio" })).toBeInTheDocument();
+    expect(screen.getByText(summary)).toBeInTheDocument();
+    expect(screen.getByText("Quando microsserviços não valem a pena")).toBeInTheDocument();
+    expect(screen.getByText("A convidada lidera a engenharia de uma fintech.")).toBeInTheDocument();
+    // A aba Descrição continua com a descrição do YouTube
+    expect(screen.getByText("This is a test description for the episode.")).toBeInTheDocument();
+
+    const jsonLd = JSON.parse(
+      container.querySelector('script[type="application/ld+json"]')!.textContent!
+    );
+    expect(jsonLd.description).toBe(summary);
+    expect(jsonLd.associatedMedia.description).toBe(summary);
+  });
+});

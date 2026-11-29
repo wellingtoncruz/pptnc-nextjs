@@ -10,6 +10,8 @@ export type {
 
   EpisodeStatistics,
   EpisodeContentDetails,
+  EpisodeKeyPoint,
+  EpisodeSitePackage,
   Guest,
   GuestEntity,
   GuestSocialLinks,

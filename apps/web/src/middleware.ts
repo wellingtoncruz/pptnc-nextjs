@@ -48,7 +48,12 @@ function getRatelimiter() {
 // Routes that have rate limiting applied
 const RATE_LIMITED_PATHS = ["/contato", "/sugerir-pauta", "/api"];
 
-function isRateLimitedPath(pathname: string): boolean {
+// Fora do limite: a rota de revalidação exige chave (story 33.6) e recebe os
+// avisos da IAra, que saem todos do mesmo IP.
+const RATE_LIMIT_EXEMPT_PATHS = ["/api/revalidate"];
+
+export function isRateLimitedPath(pathname: string): boolean {
+  if (RATE_LIMIT_EXEMPT_PATHS.includes(pathname)) return false;
   return RATE_LIMITED_PATHS.some(
     (p) => pathname === p || pathname.startsWith(p + "/")
   );

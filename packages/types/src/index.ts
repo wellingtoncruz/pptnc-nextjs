@@ -9,6 +9,8 @@ export type {
 
   EpisodeStatistics,
   EpisodeContentDetails,
+  EpisodeKeyPoint,
+  EpisodeSitePackage,
 } from "./episode";
 export type { Guest, GuestEntity, GuestSocialLinks } from "./guest";
 export type { Topic } from "./topic";

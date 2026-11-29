@@ -59,6 +59,29 @@ export interface EpisodeContentDetails {
 }
 
 /**
+ * Ponto principal do texto revisado do episódio (story 33.6)
+ */
+export interface EpisodeKeyPoint {
+  /** Minuto do ponto, em segundos */
+  time: number;
+  /** Texto do ponto */
+  text: string;
+}
+
+/**
+ * Texto do episódio gerado e revisado na IAra (`sitePackage`, story 33.3).
+ * O site só recebe o pacote quando ele está Revisado e bem formado (33.6).
+ */
+export interface EpisodeSitePackage {
+  /** Resumo em texto corrido */
+  summary: string;
+  /** Pontos principais, cada um com o minuto */
+  keyPoints: EpisodeKeyPoint[];
+  /** Texto sobre os convidados */
+  guestsText: string;
+}
+
+/**
  * Represents a podcast episode with all its metadata
  * Combines actual Datastore fields with derived/future fields
  */
@@ -116,6 +139,11 @@ export interface Episode {
   guests: Guest[];
   /** List of topic slugs associated with this episode */
   topics: string[];
+  /**
+   * Texto revisado do episódio (story 33.6). Presente só quando o pacote da
+   * IAra está Revisado e bem formado; nunca nas listas.
+   */
+  sitePackage?: EpisodeSitePackage;
 }
 
 /**
@@ -172,4 +200,6 @@ export interface EpisodeEntity {
   videoType?: 'episode' | 'cut' | 'reel';
   /** Thumbnail stored in Firebase Storage (works for private/scheduled videos) */
   storageThumbnailUrl?: string;
+  /** Pacote do site gravado pela IAra (story 33.3); validado pelo site (33.6) */
+  sitePackage?: unknown;
 }

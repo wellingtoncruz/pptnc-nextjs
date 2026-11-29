@@ -9,6 +9,7 @@ import {
   type YouTubeVisibility,
 } from "@/lib/youtube/visibility";
 import { buildTopicIndex, topicSlug } from "@/lib/topic-slug";
+import { parseSiteIntro, parseSitePackage } from "@/lib/site-package";
 
 import type {
   Episode,
@@ -414,10 +415,19 @@ export async function getEpisodesByTopic(
   return offset > 0 ? filtered.slice(offset) : filtered;
 }
 
+/** Tema da coleção de temas, com a introdução Revisada quando houver (33.6). */
+export interface TopicRecord {
+  name: string;
+  /** Introdução Revisada e bem formada; ausente nos demais casos */
+  intro?: string;
+}
+
 /**
- * Internal function to fetch all topics from Firestore
+ * Lê a coleção de temas direto do Firestore, sem cache. Usada pelo cache dos
+ * temas e pela rota de revalidação (33.6), que precisa da leitura atual.
+ * Falha de leitura lança erro.
  */
-async function fetchAllTopicsFromFirestore(): Promise<string[]> {
+export async function fetchAllTopicsFromFirestore(): Promise<TopicRecord[]> {
   try {
     const db = await getFirestoreClient();
 
@@ -428,13 +438,16 @@ async function fetchAllTopicsFromFirestore(): Promise<string[]> {
     );
 
     return snapshot.docs
-      .map((doc) => {
+      .map((doc): TopicRecord | null => {
         const data = doc.data();
-        if (data.name) return data.name as string;
-        return doc.id || null;
+        const name = data.name ? (data.name as string) : doc.id || null;
+        if (!name) return null;
+        // Story 33.6: só a introdução Revisada e bem formada.
+        const intro = parseSiteIntro(data.siteIntro, { topicId: doc.id });
+        return intro ? { name, intro } : { name };
       })
-      .filter((name): name is string => name !== null)
-      .sort((a, b) => a.localeCompare(b, "pt-BR"));
+      .filter((topic): topic is TopicRecord => topic !== null)
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
   } catch (error) {
     // Lança em vez de devolver lista vazia.
     logger.error("Failed to read topics from Firestore", {
@@ -450,7 +463,9 @@ async function fetchAllTopicsFromFirestore(): Promise<string[]> {
  */
 const getCachedAllTopics = unstable_cache(
   fetchAllTopicsFromFirestore,
-  ["all-topics"],
+  // v2 (33.6): o valor passou de nomes para `TopicRecord`; chave nova para
+  // não ler um cache gravado no formato antigo.
+  ["all-topics-v2"],
   { revalidate: CACHE_REVALIDATE, tags: ["topics"] }
 );
 
@@ -461,7 +476,8 @@ const getCachedAllTopics = unstable_cache(
  * @returns Sorted array of unique topic strings
  */
 export async function getAllTopics(): Promise<string[]> {
-  return getCachedAllTopics();
+  const topics = await getCachedAllTopics();
+  return topics.map((topic) => topic.name);
 }
 
 /** Tema com ao menos um episódio público (página `/temas/{slug}`). */
@@ -472,6 +488,8 @@ export interface TopicWithEpisodes {
   count: number;
   /** Maior data de publicação entre os episódios públicos do tema (sitemap) */
   latestPublishedAt: Episode["publishedAt"];
+  /** Introdução Revisada do tema (33.6); ausente quando não há */
+  intro?: string;
 }
 
 /**
@@ -487,7 +505,7 @@ export async function getTopicsWithEpisodes(): Promise<TopicWithEpisodes[]> {
   const topics = await getCachedAllTopics();
 
   const result: TopicWithEpisodes[] = [];
-  for (const name of topics) {
+  for (const { name, intro } of topics) {
     const withTopic = episodes.filter((ep) => ep.topics.includes(name));
     if (withTopic.length === 0) continue;
     // A lista é ordenada pela data mostrada (33.31); a do sitemap é a de
@@ -500,6 +518,7 @@ export async function getTopicsWithEpisodes(): Promise<TopicWithEpisodes[]> {
       slug: topicSlug(name),
       count: withTopic.length,
       latestPublishedAt: latest.publishedAt,
+      ...(intro ? { intro } : {}),
     });
   }
 
@@ -841,6 +860,12 @@ function mapDocumentToEpisode(
   // Ensure topics is always an array of strings
   const topics: string[] = Array.isArray(entity.topics) ? entity.topics : [];
 
+  // Story 33.6: o pacote vem só da leitura do documento inteiro (as listas
+  // não selecionam o campo) e só quando Revisado e bem formado.
+  const sitePackage = includeTranscript
+    ? parseSitePackage(entity.sitePackage, { videoId: docId })
+    : undefined;
+
   return {
     id,
     slug,
@@ -866,6 +891,7 @@ function mapDocumentToEpisode(
     audioUrl: entity.audioUrl,
     guests,
     topics,
+    ...(sitePackage ? { sitePackage } : {}),
   };
 }
 

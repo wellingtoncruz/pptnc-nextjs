@@ -108,4 +108,41 @@ describe("GuestSection", () => {
       expect(heading).toHaveAttribute("id", ariaLabelledBy);
     });
   });
+
+  describe("story 33.6: texto revisado sobre os convidados", () => {
+    it("fica dentro da seção Convidados, abaixo dos nomes", () => {
+      render(
+        <GuestSection
+          guests={[{ name: "Ana" }, { name: "Bia" }]}
+          guestsText={"Ana é engenheira.\n\nBia é designer."}
+        />
+      );
+      const section = screen.getByRole("region", { name: "Convidados" });
+      const text = screen.getByText("Ana é engenheira.");
+      expect(section).toContainElement(text);
+      expect(screen.getByText("Bia é designer.")).toBeInTheDocument();
+      const cards = screen.getAllByTestId("guest-card");
+      // abaixo dos nomes: depois do último cartão no documento
+      expect(
+        cards[cards.length - 1].compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    });
+
+    it("sem texto, a seção fica como antes", () => {
+      const { container } = render(<GuestSection guests={[{ name: "Ana" }]} />);
+      expect(container.querySelector("[data-guests-text]")).toBeNull();
+    });
+
+    it("texto vazio não acrescenta nada", () => {
+      const { container } = render(<GuestSection guests={[{ name: "Ana" }]} guestsText="  " />);
+      expect(container.querySelector("[data-guests-text]")).toBeNull();
+    });
+
+    it("sem convidados na lista, mas com texto revisado, mostra a seção com o texto", () => {
+      render(<GuestSection guests={[]} guestsText="Texto dos convidados." />);
+      expect(screen.getByRole("heading", { level: 2, name: "Convidados" })).toBeInTheDocument();
+      expect(screen.getByText("Texto dos convidados.")).toBeInTheDocument();
+      expect(screen.queryAllByTestId("guest-card")).toHaveLength(0);
+    });
+  });
 });

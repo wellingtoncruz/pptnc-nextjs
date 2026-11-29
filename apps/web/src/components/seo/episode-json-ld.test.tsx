@@ -278,3 +278,29 @@ describe("EpisodeJsonLd", () => {
     expect(jsonLd.episodeNumber).toBe(42);
   });
 });
+
+describe("EpisodeJsonLd — story 33.6", () => {
+  const baseUrl = "https://pptnc.com.br";
+
+  function jsonLdOf(episode: Episode) {
+    const { container } = render(<EpisodeJsonLd episode={episode} baseUrl={baseUrl} />);
+    return JSON.parse(
+      container.querySelector('script[type="application/ld+json"]')?.textContent || "{}"
+    );
+  }
+
+  it("com pacote Revisado, PodcastEpisode e VideoObject usam o resumo inteiro", () => {
+    const summary = "Resumo revisado. ".repeat(20).trim();
+    const jsonLd = jsonLdOf(
+      createMockEpisode({ sitePackage: { summary, keyPoints: [], guestsText: "" } })
+    );
+    expect(jsonLd.description).toBe(summary);
+    expect(jsonLd.associatedMedia.description).toBe(summary);
+  });
+
+  it("sem pacote, os dois seguem com a descrição do YouTube", () => {
+    const jsonLd = jsonLdOf(createMockEpisode());
+    expect(jsonLd.description).toBe("This is a test description for the episode.");
+    expect(jsonLd.associatedMedia.description).toBe("This is a test description for the episode.");
+  });
+});

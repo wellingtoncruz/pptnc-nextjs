@@ -10,6 +10,7 @@ import { SocialActions } from "./social-actions";
 import { SubscriptionCta } from "./subscription-cta";
 import { RelatedEpisodes } from "./related-episodes";
 import { EpisodeNeighbors, type EpisodeNeighbor } from "./episode-neighbors";
+import { EpisodeSitePackage } from "./episode-site-package";
 
 import type { Episode, Chapter } from "@/types";
 import type { TranscriptParagraph } from "@/lib/transcript";
@@ -78,11 +79,14 @@ function EpisodeContent({
         registerStartPlayback={registerStartPlayback}
       />
 
-      {/* 2. Convidados */}
-      <GuestSection guests={episode.guests} />
+      {/* 2. Convidados, com o texto revisado sobre eles abaixo dos nomes (Story 33.6) */}
+      <GuestSection guests={episode.guests} guestsText={episode.sitePackage?.guestsText} />
 
       {/* 3. CTA - Social Actions */}
       <SocialActions episodeUrl={episodeUrl} episodeTitle={episode.title} />
+
+      {/* 3a. Sobre este episódio: resumo e pontos principais, só quando Revisado (Story 33.6) */}
+      <EpisodeSitePackage sitePackage={episode.sitePackage} episodeId={episode.youtubeId} />
 
       {/* 4. Descrição + Capítulos + Transcrição em Abas */}
       <ContentTabs

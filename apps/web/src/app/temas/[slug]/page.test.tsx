@@ -144,3 +144,39 @@ describe("app/temas/[slug]", () => {
     await expect(TopicPage(props("inteligencia-artificial"))).rejects.toThrow("firestore down");
   });
 });
+
+describe("app/temas/[slug] — story 33.6: introdução do tema", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getEpisodesByTopic).mockResolvedValue(iaEpisodes);
+  });
+
+  it("introdução Revisada no topo: depois do nome e da quantidade, antes dos chips e da lista", async () => {
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue([
+      topics[0],
+      { ...topics[1], intro: "Primeiro parágrafo da introdução.\n\nSegundo parágrafo." },
+    ]);
+
+    const { container } = render(await TopicPage(props("inteligencia-artificial")));
+
+    const first = screen.getByText("Primeiro parágrafo da introdução.");
+    expect(screen.getByText("Segundo parágrafo.")).toBeInTheDocument();
+    const html = container.innerHTML;
+    const count = html.indexOf("3 episódios");
+    const intro = html.indexOf("Primeiro parágrafo da introdução.");
+    const filters = html.indexOf('aria-label="Filtros"');
+    const list = html.indexOf('data-testid="episode-card"');
+    expect(intro).toBeGreaterThan(count);
+    expect(filters).toBeGreaterThan(intro);
+    expect(list).toBeGreaterThan(filters);
+    expect(first.closest("[hidden]")).toBeNull();
+  });
+
+  it("sem introdução Revisada, a página mostra só a lista, como antes", async () => {
+    vi.mocked(getTopicsWithEpisodes).mockResolvedValue(topics);
+
+    const { container } = render(await TopicPage(props("inteligencia-artificial")));
+
+    expect(container.querySelector("[data-topic-intro]")).toBeNull();
+  });
+});
