@@ -34,6 +34,7 @@ import {
   markSitePackageReviewed,
   patchSitePackageFields,
   saveGeneratedSitePackage,
+  saveGeneratedSitePackageIfAbsent,
   SitePackageStateError,
 } from './site-package-admin'
 
@@ -104,6 +105,55 @@ describe('saveGeneratedSitePackage', () => {
   it('rejeita conteúdo inválido sem gravar', async () => {
     await expect(
       saveGeneratedSitePackage('v1', { ...content, keyPoints: keyPoints.slice(0, 4) })
+    ).rejects.toThrow()
+    expect(mockDocUpdate).not.toHaveBeenCalled()
+  })
+})
+
+describe('saveGeneratedSitePackageIfAbsent (story 33.7)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ title: 'Ep' }) })
+  })
+
+  it('grava como draft, com generatedAt, quando o episódio não tem pacote', async () => {
+    await expect(saveGeneratedSitePackageIfAbsent('v1', content)).resolves.toEqual({ saved: true })
+    expect(mockDocUpdate).toHaveBeenCalledWith({
+      sitePackage: {
+        status: 'draft',
+        summary: 'Resumo',
+        keyPoints,
+        guestsText: 'Convidados',
+        generatedAt: 'MOCK_SERVER_TIMESTAMP',
+      },
+    })
+  })
+
+  it('grava quando o campo existe mas é null', async () => {
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ title: 'Ep', sitePackage: null }) })
+    await expect(saveGeneratedSitePackageIfAbsent('v1', content)).resolves.toEqual({ saved: true })
+    expect(mockDocUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['Rascunho', { status: 'draft' }],
+    ['Revisado', { status: 'reviewed', ...content, generatedAt: timestamp, reviewedAt: timestamp }],
+    ['inválido', { foo: 'bar' }],
+  ])('não grava nada quando já há pacote (%s)', async (_label, sitePackage) => {
+    mockDocGet.mockResolvedValue({ exists: true, data: () => ({ title: 'Ep', sitePackage }) })
+    await expect(saveGeneratedSitePackageIfAbsent('v1', content)).resolves.toEqual({ saved: false })
+    expect(mockDocUpdate).not.toHaveBeenCalled()
+  })
+
+  it('recusa episódio inexistente sem gravar', async () => {
+    mockDocGet.mockResolvedValue({ exists: false, data: () => undefined })
+    await expect(saveGeneratedSitePackageIfAbsent('v1', content)).rejects.toBeInstanceOf(SitePackageStateError)
+    expect(mockDocUpdate).not.toHaveBeenCalled()
+  })
+
+  it('rejeita conteúdo inválido sem gravar', async () => {
+    await expect(
+      saveGeneratedSitePackageIfAbsent('v1', { ...content, keyPoints: keyPoints.slice(0, 4) })
     ).rejects.toThrow()
     expect(mockDocUpdate).not.toHaveBeenCalled()
   })

@@ -13,12 +13,15 @@
  * depois de gravar o Rascunho (o texto sai do site), e o resultado do aviso vai
  * no resultado (`siteNotify`). Aviso que falha não desfaz a geração.
  *
+ * A geração em si (pré-requisitos, LLM, validação, gravação) está em
+ * `lib/site/generate-site-package.ts`, usada também pelo lote do passivo (33.7),
+ * um script local fora do git (roteiro: `epic-33-runbook-lote.md`).
+ *
  * `?mode=async` → 202 + jobId (padrão de jobs do Epic 27); sem o parâmetro,
  * responde de forma síncrona.
  */
 
 import { NextResponse } from 'next/server'
-import { z } from 'zod'
 
 import { auth } from '@/lib/auth'
 import {
@@ -29,20 +32,11 @@ import {
 import { PODCAST_ID } from '@/lib/firebase/config'
 import { createJob } from '@/lib/firebase/jobs-admin'
 import { getPodcastAdmin } from '@/lib/firebase/podcasts-admin'
-import { saveGeneratedSitePackage } from '@/lib/firebase/site-package-admin'
 import { getVideoAdmin } from '@/lib/firebase/videos-admin'
 import { runJobInBackground } from '@/lib/jobs/run-job-in-background'
-import { callGenAI, cleanupTranscriptionFile, createTranscriptionFile } from '@/lib/llm/client'
 import { LLMError } from '@/lib/llm/errors'
-import {
-  buildSitePackageSystemPrompt,
-  buildSitePackageUserPrompt,
-  resolveSitePackagePrompt,
-  SITE_PACKAGE_TEMPERATURE,
-} from '@/lib/llm/site-package-prompts'
-import { llmQueue } from '@/lib/llm/queue'
 import { log } from '@/lib/logger'
-import { parseSitePackageLLMResponse } from '@/lib/schemas/site-package'
+import { prepareSitePackageGeneration } from '@/lib/site/generate-site-package'
 import { notifySite, type NotifySiteResult } from '@/lib/site/notify-site'
 import type { Podcast } from '@/types/podcast'
 import type { SitePackageContent } from '@/types/site-package'
@@ -51,12 +45,6 @@ export const runtime = 'nodejs'
 
 interface RouteContext {
   params: Promise<{ videoId: string }>
-}
-
-function describeIssues(error: z.ZodError): string {
-  return error.issues
-    .map((issue) => (issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
-    .join('; ')
 }
 
 export async function POST(request: Request, context: RouteContext): Promise<NextResponse> {
@@ -82,102 +70,30 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
       return notFoundResponse('Podcast')
     }
 
-    if (video.videoType !== 'episode') {
-      return createErrorResponse(
-        'INVALID_VIDEO_TYPE',
-        'O texto do site só está disponível para episódios',
-        400
-      )
+    const preparation = prepareSitePackageGeneration(video, podcast, { podcastId: PODCAST_ID })
+    if (!preparation.ok) {
+      return createErrorResponse(preparation.code, preparation.message, 400)
     }
 
-    if (!video.transcriptionSRT || video.transcriptionSRT.trim() === '') {
-      return createErrorResponse('MISSING_TRANSCRIPTION', 'Episódio sem transcrição', 400)
-    }
-
-    if (!video.duration || video.duration <= 0) {
-      return createErrorResponse('MISSING_DURATION', 'Episódio sem duração', 400)
-    }
-
-    // Prompt interpolado e validado antes de ir ao LLM
-    const promptConfig = resolveSitePackagePrompt(podcast.prompts?.site?.site_package, video)
-    if (!promptConfig) {
-      return createErrorResponse(
-        'MISSING_PROMPT',
-        'Prompt "Texto do episódio" (Site) não configurado em Configurações',
-        400
-      )
-    }
-
-    const persona = podcast.personas?.writer
-    if (!persona?.role) {
-      log('WARN', 'writer persona not configured, using empty fallback', { videoId })
-    }
-
-    const systemPrompt = buildSitePackageSystemPrompt(persona, promptConfig)
-    const userPrompt = buildSitePackageUserPrompt(video)
-    const transcriptionSRT = video.transcriptionSRT
-    const duration = video.duration
-
-    const debugContext = podcast.features?.llmDebugMode
-      ? { component: 'site-package/generate', videoId, videoType: 'episode' as const, podcastId: PODCAST_ID }
-      : undefined
-
-    // Trabalho LLM + validação + gravação, compartilhado entre sync e async.
-    // Lança em falha; nada é gravado se a saída for inválida.
+    // Trabalho LLM + validação + gravação (função única, story 33.7), compartilhado
+    // entre sync e async. Lança em falha; nada é gravado se a saída for inválida.
     const runGeneration = async (): Promise<{
       payload: SitePackageContent & { siteNotify?: NotifySiteResult }
       usage: { promptTokens: number; completionTokens: number; totalTokens: number }
     }> => {
-      let attachmentPath: string | undefined
-      try {
-        attachmentPath = await createTranscriptionFile(transcriptionSRT, 'site-package')
+      const result = await preparation.generate({ save: 'overwrite' })
+      const { content, usage } = result
+      const previousStatus = result.saved ? result.previousStatus : null
 
-        const { data, usage } = await llmQueue.enqueue(() =>
-          callGenAI<unknown>(
-            systemPrompt,
-            userPrompt,
-            60000,
-            attachmentPath,
-            debugContext,
-            podcast.llmConfig?.textModel,
-            podcast.llmConfig?.provider,
-            podcast.llmConfig?.fallbackProvider,
-            SITE_PACKAGE_TEMPERATURE
-          )
-        )
+      log('INFO', 'Site package generated via LLM', { videoId, mode: isAsync ? 'async' : 'sync', previousStatus })
 
-        let content: SitePackageContent
-        try {
-          content = parseSitePackageLLMResponse(data, duration)
-        } catch (error) {
-          if (error instanceof z.ZodError) {
-            log('WARN', 'Invalid LLM response for site package', { videoId, issues: error.issues })
-            throw new LLMError(
-              'INVALID_RESPONSE',
-              `Resposta da IA fora das regras do texto do site: ${describeIssues(error)}`,
-              true,
-              error
-            )
-          }
-          throw error
-        }
-
-        const { previousStatus } = await saveGeneratedSitePackage(videoId, content)
-
-        log('INFO', 'Site package generated via LLM', { videoId, mode: isAsync ? 'async' : 'sync', previousStatus })
-
-        // Era Revisado: o texto sai do site agora, não na regeneração seguinte.
-        if (previousStatus === 'reviewed') {
-          const siteNotify = await notifySite({ type: 'episode', videoId })
-          return { payload: { ...content, siteNotify }, usage }
-        }
-
-        return { payload: content, usage }
-      } finally {
-        if (attachmentPath) {
-          await cleanupTranscriptionFile(attachmentPath)
-        }
+      // Era Revisado: o texto sai do site agora, não na regeneração seguinte.
+      if (previousStatus === 'reviewed') {
+        const siteNotify = await notifySite({ type: 'episode', videoId })
+        return { payload: { ...content, siteNotify }, usage }
       }
+
+      return { payload: content, usage }
     }
 
     if (isAsync) {

@@ -5,6 +5,8 @@
  * - `saveGeneratedSitePackage()`: grava a geração (sobrescreve o pacote inteiro,
  *   volta para `draft`, nova `generatedAt`, remove `reviewedAt`) e devolve o
  *   estado anterior (story 33.5: regerar um Revisado avisa o site).
+ * - `saveGeneratedSitePackageIfAbsent()`: grava a geração só se o episódio não
+ *   tem pacote (story 33.7, lote do passivo).
  * - `patchSitePackageFields()`: guarda edições de um Rascunho, por caminho com
  *   ponto. Recusa pacote Revisado (story 33.5: alteração do Revisado só chega
  *   ao banco pelo "Salvar revisão").
@@ -109,6 +111,52 @@ export async function saveGeneratedSitePackage(
   })
 
   return { previousStatus }
+}
+
+/**
+ * Grava o resultado de uma geração só quando o episódio ainda não tem pacote,
+ * em qualquer estado (story 33.7, lote do passivo): nunca sobrescreve.
+ *
+ * A checagem e a gravação ficam na mesma transação, para que uma geração feita
+ * pela tela enquanto o lote roda não seja substituída.
+ *
+ * @returns `saved: false` quando já havia pacote (nada é gravado).
+ */
+export async function saveGeneratedSitePackageIfAbsent(
+  videoId: string,
+  content: SitePackageContent
+): Promise<{ saved: boolean }> {
+  const validated = SitePackageContentSchema.parse(content)
+  const ref = getVideoDocRef(videoId)
+
+  const saved = await ref.firestore.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref)
+    if (!snapshot.exists) {
+      throw new SitePackageStateError('NOT_FOUND', 'Episódio não encontrado')
+    }
+    const existing = snapshot.data()?.sitePackage
+    if (existing !== undefined && existing !== null) {
+      return false
+    }
+    tx.update(ref, {
+      sitePackage: {
+        status: 'draft',
+        summary: validated.summary,
+        keyPoints: validated.keyPoints,
+        guestsText: validated.guestsText,
+        generatedAt: FieldValue.serverTimestamp(),
+      },
+    })
+    return true
+  })
+
+  log(
+    'INFO',
+    saved ? 'Site package generated and saved (was absent)' : 'Site package not saved: episode already has one',
+    { videoId, saved, keyPoints: validated.keyPoints.length }
+  )
+
+  return { saved }
 }
 
 /**

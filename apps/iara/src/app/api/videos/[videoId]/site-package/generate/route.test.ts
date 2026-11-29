@@ -22,8 +22,10 @@ vi.mock('@/lib/firebase/config', () => ({
 }))
 
 const mockSaveGeneratedSitePackage = vi.fn()
+const mockSaveGeneratedSitePackageIfAbsent = vi.fn()
 vi.mock('@/lib/firebase/site-package-admin', () => ({
   saveGeneratedSitePackage: (...args: unknown[]) => mockSaveGeneratedSitePackage(...args),
+  saveGeneratedSitePackageIfAbsent: (...args: unknown[]) => mockSaveGeneratedSitePackageIfAbsent(...args),
 }))
 
 const mockCreateJob = vi.fn()
@@ -41,6 +43,26 @@ vi.mock('@/lib/llm/client', () => ({
   createTranscriptionFile: (...args: unknown[]) => mockCreateTranscriptionFile(...args),
   cleanupTranscriptionFile: (...args: unknown[]) => mockCleanupTranscriptionFile(...args),
 }))
+
+// Registra o modo de gravação pedido pela rota, sem mudar a geração real.
+const mockGenerateSaveModes: string[] = []
+vi.mock('@/lib/site/generate-site-package', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/site/generate-site-package')>()
+  return {
+    ...actual,
+    prepareSitePackageGeneration: (...args: Parameters<typeof actual.prepareSitePackageGeneration>) => {
+      const preparation = actual.prepareSitePackageGeneration(...args)
+      if (!preparation.ok) return preparation
+      return {
+        ...preparation,
+        generate: (options: { save: 'overwrite' | 'if-absent' | 'none' }) => {
+          mockGenerateSaveModes.push(options.save)
+          return preparation.generate(options)
+        },
+      }
+    },
+  }
+})
 
 const mockNotifySite = vi.fn()
 vi.mock('@/lib/site/notify-site', () => ({
@@ -122,6 +144,7 @@ async function flush() {
 describe('POST /api/videos/[videoId]/site-package/generate', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockGenerateSaveModes.length = 0
     mockAuthFn.mockResolvedValue(validSession)
     mockGetVideoAdmin.mockResolvedValue(validEpisode)
     mockGetPodcastAdmin.mockResolvedValue(validPodcast)
@@ -216,6 +239,13 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
     // Anterior era Rascunho: o site não mostrava o texto, nada a avisar.
     expect(mockNotifySite).not.toHaveBeenCalled()
     expect(body.data).not.toHaveProperty('siteNotify')
+  })
+
+  it("story 33.7: a rota gera com save 'overwrite' (nunca o modo do lote)", async () => {
+    await POST(createRequest(), createContext())
+    expect(mockGenerateSaveModes).toEqual(['overwrite'])
+    expect(mockSaveGeneratedSitePackage).toHaveBeenCalledTimes(1)
+    expect(mockSaveGeneratedSitePackageIfAbsent).not.toHaveBeenCalled()
   })
 
   it('story 33.5: regerar um Revisado avisa o site depois de gravar o Rascunho', async () => {
