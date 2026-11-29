@@ -104,12 +104,35 @@ function episodeVideo(episode: Episode): NonNullable<MetadataRoute.Sitemap[numbe
       .find((value) => value.trim() !== "") ?? SITE_CONFIG.name;
   // Corte por caractere (não por unidade UTF-16), para não partir um emoji.
   const description = Array.from(text).slice(0, VIDEO_DESCRIPTION_MAX).join("");
+  const duration = videoDuration(episode.duration);
+  const publicationDate = videoPublicationDate(episode.publishedAt);
   return {
     title: escapeXml(title),
     description: escapeXml(description),
     thumbnail_loc: escapeXml(thumbnail),
     player_loc: escapeXml(`https://www.youtube.com/embed/${episode.youtubeId}`),
+    ...(duration !== undefined ? { duration } : {}),
+    ...(publicationDate ? { publication_date: publicationDate } : {}),
   };
+}
+
+/** Limite do protocolo de sitemap de vídeo do Google para `video:duration` (8 h). */
+const VIDEO_DURATION_MAX_S = 28800;
+
+/** Duração em segundos inteiros, de 1 a 8 h; fora disso o campo é omitido. */
+function videoDuration(seconds: number | undefined): number | undefined {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return undefined;
+  const rounded = Math.round(seconds);
+  return rounded >= 1 && rounded <= VIDEO_DURATION_MAX_S ? rounded : undefined;
+}
+
+/**
+ * Data de publicação gravada (a mesma do `uploadDate` do JSON-LD) em ISO 8601.
+ * String, não `Date`: o Next interpola o valor direto no XML.
+ */
+function videoPublicationDate(value: Episode["publishedAt"]): string | undefined {
+  const time = new Date(value).getTime();
+  return isNaN(time) ? undefined : new Date(time).toISOString();
 }
 
 /**

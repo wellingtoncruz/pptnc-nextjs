@@ -42,7 +42,7 @@ export async function generateMetadata({ params }: TopicPageProps): Promise<Meta
   }
 
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
-  const title = `Episódios sobre ${topic.name}`;
+  const title = `Episódios de Podcast sobre ${topic.name}`;
   const description = `${episodesLabel(topic.count)} do PPT Não Compila sobre ${topic.name}: entrevistas com especialistas do podcast de tecnologia.`;
 
   return {
