@@ -34,9 +34,11 @@ vi.mock('@/lib/firebase/tokens', () => ({
   saveUserTokens: vi.fn(),
 }))
 
+const mockIsTokenExpired = vi.fn(() => false)
+const mockRefreshAccessToken = vi.fn()
 vi.mock('@/lib/auth/refresh-token', () => ({
-  isTokenExpired: () => false,
-  refreshAccessToken: vi.fn(),
+  isTokenExpired: () => mockIsTokenExpired(),
+  refreshAccessToken: (token: string) => mockRefreshAccessToken(token),
 }))
 
 import { iaraCountsAdapter } from './iara-counts'
@@ -296,5 +298,38 @@ describe('youtubeAdapter', () => {
     await expect(youtubeAdapter.collect()).rejects.toThrow(
       /subscribersLost fora da convenção positiva em 2026-08-25/
     )
+  })
+
+  // Story 33.30: o acesso guardado foi extraído para `stored-access-token`;
+  // o coletor segue com a mesma env e o mesmo erro do adapter.
+  it('usa o usuário de MEDIAKIT_YOUTUBE_USER_ID e manda o token dele à API', async () => {
+    stubYoutubeApis()
+    await youtubeAdapter.collect()
+    expect(mockGetUserTokens).toHaveBeenCalledWith('user-1')
+    const fetchMock = vi.mocked(globalThis.fetch)
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    expect(init.headers).toEqual({ Authorization: 'Bearer tok' })
+  })
+
+  it('sem usuário com token: falha como erro do adapter, citando a env do mídia kit', async () => {
+    delete process.env.MEDIAKIT_YOUTUBE_USER_ID
+    mockUsersGet.mockResolvedValue({ docs: [{ id: 'sem-refresh' }] })
+    mockGetUserTokens.mockResolvedValue({ accessToken: 'tok' })
+    stubYoutubeApis()
+    await expect(youtubeAdapter.collect()).rejects.toMatchObject({
+      name: 'YoutubeAdapterError',
+      message:
+        'youtube adapter: no user with stored OAuth tokens found (set MEDIAKIT_YOUTUBE_USER_ID or sign in)',
+    })
+  })
+
+  it('renovação recusada: o erro original passa sem virar YoutubeAdapterError', async () => {
+    mockIsTokenExpired.mockReturnValueOnce(true)
+    const refreshError = new Error('invalid_grant')
+    mockRefreshAccessToken.mockRejectedValueOnce(refreshError)
+    stubYoutubeApis()
+    const failure = await youtubeAdapter.collect().catch((e: unknown) => e)
+    expect(failure).toBe(refreshError)
+    expect(failure).not.toHaveProperty('name', 'YoutubeAdapterError')
   })
 })
