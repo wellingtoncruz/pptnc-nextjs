@@ -254,6 +254,7 @@ describe("sitemap — vídeos (33.28)", () => {
       youtubeId: "vid1",
       thumbnailUrl: "https://i.ytimg.com/vi/vid1/maxresdefault.jpg",
       publishedAt: new Date("2026-03-01"),
+      duration: 3600.4,
     },
     {
       slug: "ep-2",
@@ -278,7 +279,38 @@ describe("sitemap — vídeos (33.28)", () => {
       description: "Conversa sobre &quot;IA&quot; e carreira",
       thumbnail_loc: "https://i.ytimg.com/vi/vid1/maxresdefault.jpg",
       player_loc: "https://www.youtube.com/embed/vid1",
+      duration: 3600,
+      publication_date: "2026-03-01T00:00:00.000Z",
     });
+  });
+
+  it("duração fora de 1 s a 8 h, ou ausente, fica fora da entrada", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[0], slug: "zero", duration: 0 },
+      { ...episodes[0], slug: "longo", duration: 28801 },
+      { ...episodes[0], slug: "limite", duration: 28800 },
+      { ...episodes[1], slug: "sem" },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const durationOf = (slug: string) =>
+      result.find((item) => item.url.endsWith(`/episodios/${slug}`))?.videos?.[0]?.duration;
+
+    expect(durationOf("zero")).toBeUndefined();
+    expect(durationOf("longo")).toBeUndefined();
+    expect(durationOf("limite")).toBe(28800);
+    expect(durationOf("sem")).toBeUndefined();
+  });
+
+  it("data de publicação inválida fica fora da entrada", async () => {
+    vi.mocked(getEpisodes).mockResolvedValue([
+      { ...episodes[0], publishedAt: "não é data" },
+    ] as unknown as Episode[]);
+
+    const result = await sitemap();
+    const video = result.find((item) => item.url.includes("/episodios/"))?.videos?.[0];
+
+    expect(video?.publication_date).toBeUndefined();
   });
 
   it("sem descrição usa o título; sem miniatura usa a do YouTube", async () => {
@@ -313,6 +345,11 @@ describe("sitemap — vídeos (33.28)", () => {
     const titles = Array.from(doc.getElementsByTagName("video:title")).map((el) => el.textContent);
     expect(titles).toEqual(["IA & Carreira <ao vivo>", "Sem descrição"]);
     expect(doc.getElementsByTagName("video:video")).toHaveLength(episodes.length);
+    expect(Array.from(doc.getElementsByTagName("video:duration")).map((el) => el.textContent)).toEqual(["3600"]);
+    expect(Array.from(doc.getElementsByTagName("video:publication_date")).map((el) => el.textContent)).toEqual([
+      "2026-03-01T00:00:00.000Z",
+      "2026-02-01T00:00:00.000Z",
+    ]);
   });
 
   it("tira caracteres inválidos em XML", async () => {
