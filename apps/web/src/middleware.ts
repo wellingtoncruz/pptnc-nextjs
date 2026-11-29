@@ -75,6 +75,40 @@ function redirectLegacyTopicFilter(request: NextRequest): NextResponse | null {
   return NextResponse.redirect(url, 301);
 }
 
+/**
+ * Endereços antigos da paginação (33.24), sempre 301:
+ * - `/episodios?page=N` (N ≥ 2) → `/episodios/pagina/N`;
+ * - `/episodios?page=1` ou `page` inválido → `/episodios`;
+ * - `/episodios/pagina/1` → `/episodios`.
+ * Página além da última cai numa página que responde 404. Roda depois do
+ * redirecionamento de `?topic=`, que tem prioridade.
+ */
+function redirectLegacyPagination(request: NextRequest): NextResponse | null {
+  const { pathname, searchParams } = request.nextUrl;
+
+  if (pathname === "/episodios/pagina/1") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/episodios";
+    url.searchParams.delete("page");
+    return NextResponse.redirect(url, 301);
+  }
+
+  if (pathname !== "/episodios" || !searchParams.has("page")) return null;
+
+  const raw = searchParams.get("page")?.trim() ?? "";
+  const page = /^\d+$/.test(raw) ? Number(raw) : NaN;
+
+  // Mantém os demais parâmetros (utm_* etc.); `page` e `topic` não valem no
+  // destino. Um `topic` que chega aqui é vazio ou sem slug (o que tem slug já
+  // foi redirecionado acima) e é apagado.
+  const url = request.nextUrl.clone();
+  url.searchParams.delete("page");
+  url.searchParams.delete("topic");
+  url.pathname =
+    Number.isSafeInteger(page) && page >= 2 ? `/episodios/pagina/${page}` : "/episodios";
+  return NextResponse.redirect(url, 301);
+}
+
 export async function middleware(request: NextRequest) {
   // Trust X-Forwarded-Proto from Cloud Run's reverse proxy.
   // Cloud Run terminates TLS and forwards requests as HTTP with this header.
@@ -96,6 +130,11 @@ export async function middleware(request: NextRequest) {
   const topicRedirect = redirectLegacyTopicFilter(request);
   if (topicRedirect) {
     return topicRedirect;
+  }
+
+  const paginationRedirect = redirectLegacyPagination(request);
+  if (paginationRedirect) {
+    return paginationRedirect;
   }
 
   // Rate limiting only applies to specific paths

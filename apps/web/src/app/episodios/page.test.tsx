@@ -33,7 +33,7 @@ import {
   getEpisodesCount,
   getTopicsWithEpisodes,
 } from "@/lib/datastore/episodes";
-import EpisodesPage from "./page";
+import EpisodesPage, { dynamic, metadata, revalidate } from "./page";
 
 const mockGetEpisodes = vi.mocked(getEpisodes);
 const mockGetEpisodesCount = vi.mocked(getEpisodesCount);
@@ -91,6 +91,27 @@ describe("EpisodesPage", () => {
     mockGetTopicsWithEpisodes.mockResolvedValue([]);
   });
 
+  it("metadata com canonical /episodios e revalidate de 1 h", () => {
+    expect(metadata.title).toBe("Todos os Episódios do Podcast de Tecnologia");
+    expect(String(metadata.alternates?.canonical)).toMatch(/\/episodios$/);
+    expect(revalidate).toBe(3600);
+    expect(dynamic).toBe("error");
+  });
+
+  it("com mais de uma página, traz link para /episodios/pagina/2", async () => {
+    mockGetEpisodes.mockResolvedValue(
+      Array.from({ length: 12 }, (_, i) => createMockEpisode(`${i + 1}`, `Episode ${i + 1}`))
+    );
+    mockGetEpisodesCount.mockResolvedValue(24);
+
+    render(await EpisodesPage());
+
+    expect(screen.getByRole("link", { name: "Página 2" })).toHaveAttribute(
+      "href",
+      "/episodios/pagina/2"
+    );
+  });
+
   it("renders episode list with cards", async () => {
     const mockEpisodes = [
       createMockEpisode("1", "Episode One"),
@@ -100,8 +121,7 @@ describe("EpisodesPage", () => {
     mockGetEpisodes.mockResolvedValue(mockEpisodes);
     mockGetEpisodesCount.mockResolvedValue(3);
 
-    const searchParams = Promise.resolve({});
-    const page = await EpisodesPage({ searchParams });
+    const page = await EpisodesPage();
     render(page);
 
     expect(screen.getByRole("heading", { name: "Episódios" })).toBeInTheDocument();
@@ -115,8 +135,7 @@ describe("EpisodesPage", () => {
     mockGetEpisodes.mockResolvedValue(mockEpisodes);
     mockGetEpisodesCount.mockResolvedValue(1);
 
-    const searchParams = Promise.resolve({});
-    const page = await EpisodesPage({ searchParams });
+    const page = await EpisodesPage();
     render(page);
 
     const card = screen.getByTestId("episode-card");
@@ -127,8 +146,7 @@ describe("EpisodesPage", () => {
     mockGetEpisodes.mockResolvedValue([]);
     mockGetEpisodesCount.mockResolvedValue(0);
 
-    const searchParams = Promise.resolve({});
-    const page = await EpisodesPage({ searchParams });
+    const page = await EpisodesPage();
     render(page);
 
     expect(screen.getByText("Nenhum episódio ainda")).toBeInTheDocument();
@@ -143,12 +161,11 @@ describe("EpisodesPage", () => {
     mockGetEpisodes.mockResolvedValue(mockEpisodes);
     mockGetEpisodesCount.mockResolvedValue(24); // 2 pages
 
-    const searchParams = Promise.resolve({});
-    const page = await EpisodesPage({ searchParams });
+    const page = await EpisodesPage();
     render(page);
 
     expect(screen.getByRole("navigation", { name: "Paginação de episódios" })).toBeInTheDocument();
-    expect(screen.getByText("Página 1 de 2")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Página 1" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Próxima" })).toBeInTheDocument();
   });
 
@@ -157,8 +174,7 @@ describe("EpisodesPage", () => {
     mockGetEpisodes.mockResolvedValue(mockEpisodes);
     mockGetEpisodesCount.mockResolvedValue(1);
 
-    const searchParams = Promise.resolve({});
-    const page = await EpisodesPage({ searchParams });
+    const page = await EpisodesPage();
     render(page);
 
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
@@ -171,50 +187,18 @@ describe("EpisodesPage", () => {
     mockGetEpisodes.mockResolvedValue(mockEpisodes);
     mockGetEpisodesCount.mockResolvedValue(5);
 
-    const searchParams = Promise.resolve({});
-    const page = await EpisodesPage({ searchParams });
+    const page = await EpisodesPage();
     render(page);
 
     expect(screen.getByText(/Mostrando 1-5 de 5 episódios/)).toBeInTheDocument();
   });
 
-  it("handles page parameter correctly", async () => {
-    const mockEpisodes = Array.from({ length: 12 }, (_, i) =>
-      createMockEpisode(`${i + 13}`, `Episode ${i + 13}`)
-    );
-    mockGetEpisodes.mockResolvedValue(mockEpisodes);
+  it("lê os 12 primeiros episódios", async () => {
+    mockGetEpisodes.mockResolvedValue([createMockEpisode("1", "Test")]);
     mockGetEpisodesCount.mockResolvedValue(24);
 
-    const searchParams = Promise.resolve({ page: "2" });
-    const page = await EpisodesPage({ searchParams });
-    render(page);
+    render(await EpisodesPage());
 
-    // Should show page 2 of 2
-    expect(screen.getByText("Página 2 de 2")).toBeInTheDocument();
-    expect(mockGetEpisodes).toHaveBeenCalledWith({ limit: 12, offset: 12 });
-  });
-
-  it("handles invalid page parameter gracefully", async () => {
-    mockGetEpisodes.mockResolvedValue([]);
-    mockGetEpisodesCount.mockResolvedValue(12);
-
-    const searchParams = Promise.resolve({ page: "abc" });
-    const page = await EpisodesPage({ searchParams });
-    render(page);
-
-    // Should default to page 1
-    expect(mockGetEpisodes).toHaveBeenCalledWith({ limit: 12, offset: 0 });
-  });
-
-  it("handles negative page parameter gracefully", async () => {
-    mockGetEpisodes.mockResolvedValue([]);
-    mockGetEpisodesCount.mockResolvedValue(12);
-
-    const searchParams = Promise.resolve({ page: "-5" });
-    const page = await EpisodesPage({ searchParams });
-    render(page);
-
-    // Should default to page 1
     expect(mockGetEpisodes).toHaveBeenCalledWith({ limit: 12, offset: 0 });
   });
 
@@ -223,25 +207,11 @@ describe("EpisodesPage", () => {
     mockGetEpisodes.mockResolvedValue(mockEpisodes);
     mockGetEpisodesCount.mockResolvedValue(24);
 
-    const searchParams = Promise.resolve({});
-    const page = await EpisodesPage({ searchParams });
+    const page = await EpisodesPage();
     render(page);
 
     const prevButton = screen.getByRole("button", { name: "Anterior" });
     expect(prevButton).toBeDisabled();
-  });
-
-  it("renders next button disabled on last page", async () => {
-    const mockEpisodes = [createMockEpisode("1", "Test")];
-    mockGetEpisodes.mockResolvedValue(mockEpisodes);
-    mockGetEpisodesCount.mockResolvedValue(24);
-
-    const searchParams = Promise.resolve({ page: "2" });
-    const page = await EpisodesPage({ searchParams });
-    render(page);
-
-    const nextButton = screen.getByRole("button", { name: "Próxima" });
-    expect(nextButton).toBeDisabled();
   });
 
   describe("topic filtering", () => {
@@ -250,8 +220,7 @@ describe("EpisodesPage", () => {
       mockGetEpisodesCount.mockResolvedValue(1);
       mockGetTopicsWithEpisodes.mockResolvedValue(topicsNamed("Agilidade", "Cloud", "DevOps"));
 
-      const searchParams = Promise.resolve({});
-      const page = await EpisodesPage({ searchParams });
+      const page = await EpisodesPage();
       render(page);
 
       expect(screen.getByTestId("topic-filter")).toBeInTheDocument();
@@ -263,8 +232,7 @@ describe("EpisodesPage", () => {
       mockGetEpisodesCount.mockResolvedValue(1);
       mockGetTopicsWithEpisodes.mockResolvedValue([]);
 
-      const searchParams = Promise.resolve({});
-      const page = await EpisodesPage({ searchParams });
+      const page = await EpisodesPage();
       render(page);
 
       expect(screen.queryByTestId("topic-filter")).not.toBeInTheDocument();
@@ -275,7 +243,7 @@ describe("EpisodesPage", () => {
       mockGetEpisodesCount.mockResolvedValue(1);
       mockGetTopicsWithEpisodes.mockResolvedValue(topicsNamed("Agilidade", "Cloud"));
 
-      render(await EpisodesPage({ searchParams: Promise.resolve({}) }));
+      render(await EpisodesPage());
 
       const filter = screen.getByTestId("topic-filter");
       expect(filter).not.toHaveAttribute("data-active");
@@ -291,11 +259,11 @@ describe("EpisodesPage", () => {
       );
       mockGetEpisodesCount.mockResolvedValue(24);
 
-      render(await EpisodesPage({ searchParams: Promise.resolve({}) }));
+      render(await EpisodesPage());
 
       expect(screen.getByRole("link", { name: "Próxima" })).toHaveAttribute(
         "href",
-        "/episodios?page=2"
+        "/episodios/pagina/2"
       );
     });
   });
@@ -311,7 +279,7 @@ describe("EpisodesPage", () => {
       mockGetEpisodesCount.mockResolvedValue(0);
       mockGetTopicsWithEpisodes.mockResolvedValue([]);
 
-      await expect(EpisodesPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
+      await expect(EpisodesPage()).rejects.toThrow(
         "firestore down"
       );
     });
@@ -321,7 +289,7 @@ describe("EpisodesPage", () => {
       mockGetEpisodesCount.mockResolvedValue(0);
       mockGetTopicsWithEpisodes.mockRejectedValue(new Error("topics timeout"));
 
-      await expect(EpisodesPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
+      await expect(EpisodesPage()).rejects.toThrow(
         "topics timeout"
       );
     });

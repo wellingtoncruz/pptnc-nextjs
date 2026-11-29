@@ -1,19 +1,6 @@
-import Link from "next/link";
-
-import { Container } from "@/components/layout/container";
-import { EpisodeCard } from "@/components/episode/episode-card";
-import { TopicFilter } from "@/components/episode/topic-filter";
-import { Button } from "@/components/ui/button";
-import {
-  getEpisodes,
-  getEpisodesCount,
-  getTopicsWithEpisodes,
-} from "@/lib/datastore/episodes";
-import { withTimeout, PAGE_DATA_TIMEOUT_MS } from "@/lib/datastore/with-timeout";
+import { EpisodeListPage, loadEpisodeList } from "@/components/episode/episode-list-page";
 
 import type { Metadata } from "next";
-import type { Episode } from "@/types";
-import type { TopicWithEpisodes } from "@/lib/datastore/episodes";
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://pptnaocompila.com.br";
 
@@ -40,130 +27,12 @@ export const metadata: Metadata = {
 // SSG with ISR - revalidate every hour
 export const revalidate = 3600;
 
-const EPISODES_PER_PAGE = 12;
+/** O build falha se a listagem deixar de ser estática. */
+export const dynamic = "error";
 
-interface EpisodesPageProps {
-  // `?topic=` responde 301 para /temas/{slug} no middleware (33.8).
-  searchParams: Promise<{ page?: string }>;
-}
-
-export default async function EpisodesPage({ searchParams }: EpisodesPageProps) {
-  const params = await searchParams;
-  const parsedPage = parseInt(params.page || "1", 10);
-  const page = Number.isNaN(parsedPage) ? 1 : Math.max(1, parsedPage);
-  const offset = (page - 1) * EPISODES_PER_PAGE;
-
-  // Falha de leitura propaga e a página responde erro, nunca uma listagem
-  // vazia. Execute ALL queries in parallel for maximum performance.
-  const [episodes, totalCount, topicsWithEpisodes]: [Episode[], number, TopicWithEpisodes[]] =
-    await withTimeout(
-      Promise.all([
-        getEpisodes({ limit: EPISODES_PER_PAGE, offset }),
-        getEpisodesCount(),
-        getTopicsWithEpisodes(),
-      ]),
-      PAGE_DATA_TIMEOUT_MS,
-      "episodios"
-    );
-  // Chips só dos temas com episódio público (cada um tem página própria).
-  const topics = topicsWithEpisodes.map((topic) => topic.name);
-
-  const totalPages = Math.ceil(totalCount / EPISODES_PER_PAGE) || 1;
-  const hasNextPage = page < totalPages;
-  const hasPrevPage = page > 1;
-
-  const buildPageUrl = (pageNum: number) => `/episodios?page=${pageNum}`;
-
-  return (
-    <Container className="py-8 lg:py-12">
-      <header>
-        <h1 className="text-3xl font-bold text-primary">Episódios</h1>
-        <p className="mt-2 text-muted-foreground">
-          Explore todos os episódios do PPT Não Compila
-        </p>
-      </header>
-
-      {/* Topic Filters */}
-      {topics.length > 0 && (
-        <section className="mt-6" aria-label="Filtros">
-          <TopicFilter topics={topics} />
-        </section>
-      )}
-
-      {/* Episode count */}
-      {totalCount > 0 && (
-        <p className="mt-4 text-sm text-muted-foreground">
-          Mostrando {Math.min(offset + 1, totalCount)}-
-          {Math.min(offset + EPISODES_PER_PAGE, totalCount)} de {totalCount}{" "}
-          episódios
-        </p>
-      )}
-
-      {episodes.length > 0 ? (
-        <>
-          <section className="mt-6" aria-labelledby="episodes-list-title">
-            <h2 id="episodes-list-title" className="sr-only">
-              Lista de episódios
-            </h2>
-            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {episodes.map((episode) => (
-                <article key={episode.id}>
-                  <EpisodeCard episode={episode} variant="compact" />
-                </article>
-              ))}
-            </div>
-          </section>
-
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <nav
-              className="mt-8 flex items-center justify-center gap-2"
-              aria-label="Paginação de episódios"
-            >
-              {hasPrevPage ? (
-                <Button variant="outline" size="sm" asChild>
-                  <Link href={buildPageUrl(page - 1)}>Anterior</Link>
-                </Button>
-              ) : (
-                <Button variant="outline" size="sm" disabled>
-                  Anterior
-                </Button>
-              )}
-
-              <span className="px-4 text-sm text-muted-foreground">
-                Página {page} de {totalPages}
-              </span>
-
-              {hasNextPage ? (
-                <Button variant="outline" size="sm" asChild>
-                  <Link href={buildPageUrl(page + 1)}>Próxima</Link>
-                </Button>
-              ) : (
-                <Button variant="outline" size="sm" disabled>
-                  Próxima
-                </Button>
-              )}
-            </nav>
-          )}
-        </>
-      ) : (
-        <EmptyState />
-      )}
-    </Container>
-  );
-}
-
-function EmptyState() {
-  return (
-    <section className="mt-12 rounded-lg border border-dashed p-8 text-center">
-      <span className="text-4xl">🎙️</span>
-      <h2 className="mt-4 text-xl font-semibold">Nenhum episódio ainda</h2>
-      <p className="mt-2 text-muted-foreground">
-        Os episódios aparecerão aqui quando estiverem disponíveis.
-      </p>
-      <Button asChild className="mt-6">
-        <Link href="/">Voltar para Home</Link>
-      </Button>
-    </section>
-  );
+// `?page=N` responde 301 para /episodios/pagina/N e `?topic=` para
+// /temas/{slug}, ambos no middleware.
+export default async function EpisodesPage() {
+  const data = await loadEpisodeList(1);
+  return <EpisodeListPage {...data} />;
 }
