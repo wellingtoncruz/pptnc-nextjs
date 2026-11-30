@@ -7,6 +7,7 @@ import { useNewsletterImage } from '@/hooks/use-newsletter-image'
 import type { ImageGeneratingStep } from '@/hooks/use-newsletter-image'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { EDITED_PROMPT_MAX_LENGTH } from '@/lib/newsletter/types'
 import type { NewsletterStatus } from '@/lib/newsletter/types'
 
 const STEP_MESSAGES: Record<string, string> = {
@@ -140,8 +141,6 @@ export function NewsletterImagePhase({ videoId, newsletterStatus: externalStatus
 
   // Result state: image exists with editable prompt
   if (imageUrl) {
-    const promptChanged = editablePrompt.trim() !== (imagePrompt || '').trim()
-
     return (
       <div data-testid="newsletter-image-result" className="flex flex-col h-full">
         <div className="flex items-center justify-between px-4 py-2 border-b border-border shrink-0">
@@ -170,14 +169,15 @@ export function NewsletterImagePhase({ videoId, newsletterStatus: externalStatus
               onChange={(e) => setEditablePrompt(e.target.value)}
               className="mt-1 text-xs font-mono resize-none"
               rows={4}
-              maxLength={2000}
+              maxLength={EDITED_PROMPT_MAX_LENGTH}
             />
+            {/* Habilitado mesmo sem edição: o produtor pode pedir outra variação com o mesmo prompt */}
             <Button
               size="sm"
               variant="outline"
               className="mt-2"
               onClick={handleRegenerateFromPrompt}
-              disabled={!promptChanged || !editablePrompt.trim()}
+              disabled={!editablePrompt.trim()}
             >
               Regenerar Imagem
             </Button>

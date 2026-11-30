@@ -44,6 +44,7 @@ import {
 } from '@/lib/llm/newsletter-prompts'
 import { llmQueue } from '@/lib/llm/queue'
 import { log } from '@/lib/logger'
+import { EDITED_PROMPT_MAX_LENGTH } from '@/lib/newsletter/types'
 import { NewsletterImageLLMResponseSchema } from '@/lib/schemas'
 import type { Persona, Podcast, PromptField } from '@/types/podcast'
 
@@ -51,7 +52,7 @@ export const runtime = 'nodejs'
 
 const RequestBodySchema = z.object({
   additionalContext: z.string().max(500).optional(),
-  editedPrompt: z.string().min(1).max(2000).optional(),
+  editedPrompt: z.string().min(1).max(EDITED_PROMPT_MAX_LENGTH).optional(),
 })
 
 interface RouteContext {
@@ -146,8 +147,20 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     // Parse optional body
     const rawBody = await request.json().catch(() => ({}))
     const bodyResult = RequestBodySchema.safeParse(rawBody)
-    additionalContext = bodyResult.success ? bodyResult.data.additionalContext : undefined
-    editedPrompt = bodyResult.success ? bodyResult.data.editedPrompt : undefined
+    // Body inválido NUNCA cai no fluxo completo: isso trocava em silêncio o
+    // prompt editado do produtor por um prompt novo gerado pela Call 1.
+    if (!bodyResult.success) {
+      const issue = bodyResult.error.issues[0]
+      const field = issue?.path.join('.')
+      const message = field === 'editedPrompt' && issue?.code === 'too_big'
+        ? `Prompt muito longo (máximo de ${EDITED_PROMPT_MAX_LENGTH} caracteres).`
+        : field === 'additionalContext' && issue?.code === 'too_big'
+          ? 'Dica adicional muito longa (máximo de 500 caracteres).'
+          : 'Dados inválidos para geração de imagem.'
+      return createErrorResponse('VALIDATION_ERROR', message, 400)
+    }
+    additionalContext = bodyResult.data.additionalContext
+    editedPrompt = bodyResult.data.editedPrompt
 
     // Fetch video and podcast in parallel
     const [video, podcast] = await Promise.all([
