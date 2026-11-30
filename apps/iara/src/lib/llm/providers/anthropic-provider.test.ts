@@ -61,7 +61,10 @@ import { log } from '@/lib/logger'
 import { LLMError } from '../errors'
 
 import {
+  ANTHROPIC_MAX_OUTPUT_TOKENS,
   AnthropicProvider,
+  buildAnthropicMessageParams,
+  extractAnthropicText,
   getAnthropicProvider,
   resetAnthropicProvider,
 } from './anthropic-provider'
@@ -408,5 +411,78 @@ describe('AnthropicProvider', () => {
       expect(p.estimateTokens('abcd')).toBe(1)
       expect(p.estimateTokens('A engenharia de software é um campo em constante evolução.')).toBe(15)
     })
+  })
+})
+
+describe('buildAnthropicMessageParams (pedido compartilhado com o lote assíncrono)', () => {
+  beforeEach(() => {
+    mockMessagesStream.mockReset()
+    resetAnthropicProvider()
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test-key'
+  })
+
+  it('monta modelo, teto de saída, system e o anexo inline delimitado', () => {
+    const params = buildAnthropicMessageParams({
+      model: 'claude-sonnet-5-5',
+      systemPrompt: 'sys',
+      userPrompt: 'analise:',
+      attachment: { mimeType: 'text/plain', content: 'SRT' },
+    })
+    expect(params).toEqual({
+      model: 'claude-sonnet-5-5',
+      max_tokens: ANTHROPIC_MAX_OUTPUT_TOKENS,
+      system: 'sys',
+      messages: [{ role: 'user', content: 'analise:\n\n---ANEXO (text/plain)---\nSRT\n---FIM ANEXO---' }],
+    })
+    expect(ANTHROPIC_MAX_OUTPUT_TOKENS).toBe(64000)
+    expect(params).not.toHaveProperty('stream')
+  })
+
+  it('sem anexo, o conteúdo do usuário é só o prompt', () => {
+    const params = buildAnthropicMessageParams({ model: 'claude-sonnet-5-5', systemPrompt: 's', userPrompt: 'u' })
+    expect(params.messages).toEqual([{ role: 'user', content: 'u' }])
+  })
+
+  it('aplica a mesma regra de temperatura do provider', () => {
+    expect(
+      buildAnthropicMessageParams({ model: 'claude-sonnet-4-6', systemPrompt: 's', userPrompt: 'u', temperature: 0.3 })
+    ).toHaveProperty('temperature', 0.3)
+    expect(
+      buildAnthropicMessageParams({ model: 'claude-sonnet-5-5', systemPrompt: 's', userPrompt: 'u', temperature: 0.3 })
+    ).not.toHaveProperty('temperature')
+  })
+
+  it('generateText envia exatamente o pedido montado pela função', async () => {
+    mockMessagesStream.mockReturnValue(finalMessageStream({
+      content: [{ type: 'text', text: '{}' }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }))
+    const opts = {
+      model: 'claude-sonnet-4-6',
+      systemPrompt: 'sys',
+      userPrompt: 'u',
+      attachment: { mimeType: 'text/plain', content: 'SRT' },
+      temperature: 0.3,
+    }
+    await new AnthropicProvider().generateText(opts)
+    expect(mockMessagesStream.mock.calls[0][0]).toEqual(buildAnthropicMessageParams(opts))
+  })
+
+  it('streamText envia exatamente o pedido montado pela função', async () => {
+    mockMessagesStream.mockResolvedValue(makeStreamMock([], { input_tokens: 1, output_tokens: 1 }))
+    const opts = { model: 'claude-sonnet-5-5', systemPrompt: 'sys', userPrompt: 'u' }
+    for await (const ev of new AnthropicProvider().streamText(opts)) void ev
+    expect(mockMessagesStream.mock.calls[0][0]).toEqual(buildAnthropicMessageParams(opts))
+  })
+
+  it('extractAnthropicText junta só os blocos de texto (ignora raciocínio)', () => {
+    expect(
+      extractAnthropicText([
+        { type: 'thinking', thinking: 'pensando…' },
+        { type: 'text', text: '{"a":' },
+        { type: 'redacted_thinking' },
+        { type: 'text', text: '1}' },
+      ] as Array<{ type: string }>)
+    ).toBe('{"a":1}')
   })
 })

@@ -94,6 +94,61 @@ function buildSamplingParams(
   return {}
 }
 
+/** Teto de saída exportado para quem monta o mesmo pedido fora do provider (lote assíncrono). */
+export const ANTHROPIC_MAX_OUTPUT_TOKENS = MAX_OUTPUT_TOKENS
+
+export interface AnthropicMessageParamsInput {
+  model: string
+  systemPrompt: string
+  userPrompt: string
+  attachment?: ProviderAttachment
+  temperature?: number
+}
+
+/**
+ * Corpo do pedido à Messages API, igual para `generateText`, `streamText` e o
+ * lote assíncrono (Message Batches API, story 33.7): mesmo modelo, mesmo
+ * `system`, mesmo texto de usuário com o anexo inline, mesmo teto de saída e a
+ * mesma regra de temperatura. Montar o pedido num lugar só garante que o lote
+ * mande exatamente o que a geração síncrona mandaria.
+ *
+ * Sem `stream`: o transporte (streaming ou lote) é decisão de quem envia.
+ */
+export function buildAnthropicMessageParams(
+  input: AnthropicMessageParamsInput
+): Anthropic.MessageCreateParamsNonStreaming {
+  return {
+    model: input.model,
+    max_tokens: MAX_OUTPUT_TOKENS,
+    system: input.systemPrompt,
+    messages: [{ role: 'user', content: buildAnthropicUserContent(input.userPrompt, input.attachment) }],
+    // Só seta temperature quando o caller especifica E o modelo aceita.
+    // Omitido → default nativo da API (1.0). Fases analíticas passam 0.3
+    // pra reduzir alucinação — ver `buildSamplingParams`.
+    ...buildSamplingParams(input.model, input.temperature),
+  }
+}
+
+/**
+ * Claude não tem file attachment como o Gemini. Transcrição vai inline no
+ * content do user message, delimitada pra o modelo entender o boundary.
+ */
+export function buildAnthropicUserContent(userPrompt: string, attachment: ProviderAttachment | undefined): string {
+  if (!attachment) return userPrompt
+  return `${userPrompt}\n\n---ANEXO (${attachment.mimeType})---\n${attachment.content}\n---FIM ANEXO---`
+}
+
+/**
+ * Texto da resposta: concatena só os blocos `text` (ignora raciocínio e demais
+ * tipos). Mesma extração do `generateText`, reutilizada pelo lote.
+ */
+export function extractAnthropicText(content: ReadonlyArray<{ type: string }>): string {
+  return content
+    .filter((b) => b.type === 'text')
+    .map((b) => ('text' in b && typeof b.text === 'string' ? b.text : ''))
+    .join('')
+}
+
 let providerInstance: AnthropicProvider | undefined
 
 /** Singleton accessor. Lazy init — ler `ANTHROPIC_API_KEY` só quando necessário. */
@@ -132,28 +187,23 @@ export class AnthropicProvider implements LLMProvider {
 
   async generateText(opts: GenerateTextOptions): Promise<GenerateTextResult> {
     const model = opts.model ?? this.defaultModel
-    const userContent = this.buildUserContent(opts.userPrompt, opts.attachment)
     const t0 = Date.now()
 
     try {
       // Streaming só pelo transporte: com o teto de 64000 o SDK recusa a
       // chamada não-streaming. O resultado é a mensagem final, igual ao create.
-      const stream = this.client.messages.stream({
-        model,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        system: opts.systemPrompt,
-        messages: [{ role: 'user', content: userContent }],
-        // Só seta temperature quando o caller especifica E o modelo aceita.
-        // Omitido → default nativo da API (1.0). Fases analíticas passam 0.3
-        // pra reduzir alucinação — ver `buildSamplingParams`.
-        ...buildSamplingParams(model, opts.temperature),
-      })
+      const stream = this.client.messages.stream(
+        buildAnthropicMessageParams({
+          model,
+          systemPrompt: opts.systemPrompt,
+          userPrompt: opts.userPrompt,
+          attachment: opts.attachment,
+          temperature: opts.temperature,
+        })
+      )
       const response = await stream.finalMessage()
 
-      const text = response.content
-        .filter((b) => b.type === 'text')
-        .map((b) => ('text' in b ? b.text : ''))
-        .join('')
+      const text = extractAnthropicText(response.content)
 
       const usage: GenerateTextUsage = {
         promptTokens: response.usage.input_tokens,
@@ -211,16 +261,17 @@ export class AnthropicProvider implements LLMProvider {
 
   async *streamText(opts: StreamTextOptions): AsyncIterable<LLMStreamEvent> {
     const model = opts.model ?? this.defaultModel
-    const userContent = this.buildUserContent(opts.userPrompt, opts.attachment)
 
     try {
-      const stream = await this.client.messages.stream({
-        model,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        system: opts.systemPrompt,
-        messages: [{ role: 'user', content: userContent }],
-        ...buildSamplingParams(model, opts.temperature),
-      })
+      const stream = await this.client.messages.stream(
+        buildAnthropicMessageParams({
+          model,
+          systemPrompt: opts.systemPrompt,
+          userPrompt: opts.userPrompt,
+          attachment: opts.attachment,
+          temperature: opts.temperature,
+        })
+      )
 
       for await (const event of stream) {
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -287,14 +338,5 @@ export class AnthropicProvider implements LLMProvider {
     }
     // Outros → delega createLLMError
     return createLLMError(error)
-  }
-
-  /**
-   * Claude não tem file attachment como o Gemini. Transcrição vai inline no
-   * content do user message, delimitada pra o modelo entender o boundary.
-   */
-  private buildUserContent(userPrompt: string, attachment: ProviderAttachment | undefined): string {
-    if (!attachment) return userPrompt
-    return `${userPrompt}\n\n---ANEXO (${attachment.mimeType})---\n${attachment.content}\n---FIM ANEXO---`
   }
 }

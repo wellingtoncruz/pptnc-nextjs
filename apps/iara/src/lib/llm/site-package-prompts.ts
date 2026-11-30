@@ -8,10 +8,12 @@ import type { Video } from '@/types/video'
  * Padrão de `newsletter-prompts.ts`: persona `writer`, `description` e
  * `expectedOutput` do prompt em Configurações (`prompts.site.site_package`),
  * formato JSON fixo no código. Os dados do episódio vão no prompt do usuário e
- * a transcrição SRT vai como anexo (montado na rota).
+ * a transcrição vai como anexo (`generate-site-package.ts`). Desde 30/11/2026 o
+ * anexo é a transcrição compactada em blocos de 30 s (`[HH:MM:SS] texto…`,
+ * `src/lib/site/compact-transcript.ts`), não mais o SRT cru.
  */
 
-/** Temperatura explícita: tarefa extrativa (tempos copiados do SRT), como capítulos. */
+/** Temperatura explícita: tarefa extrativa (tempos copiados da transcrição), como capítulos. */
 export const SITE_PACKAGE_TEMPERATURE = 0.3
 
 /**

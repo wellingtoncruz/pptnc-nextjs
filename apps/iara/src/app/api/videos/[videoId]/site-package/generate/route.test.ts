@@ -284,10 +284,11 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
     expect(mockNotifySite).not.toHaveBeenCalled()
   })
 
-  it('sends SRT as attachment, interpolated prompt, writer persona, llmConfig and temperature 0.3', async () => {
+  it('sends the 30 s compacted transcript as attachment, interpolated prompt, writer persona, llmConfig and temperature 0.3', async () => {
     await POST(createRequest(), createContext())
 
-    expect(mockCreateTranscriptionFile).toHaveBeenCalledWith(SRT, 'site-package')
+    // 30/11 ("Compacte a cada 30 s."): o texto do site recebe a transcrição em blocos de 30 s, não o SRT cru.
+    expect(mockCreateTranscriptionFile).toHaveBeenCalledWith('[00:00:01] Olá', 'site-package')
     const args = mockCallGenAI.mock.calls[0]
     const [systemPrompt, userPrompt, , attachment, , model, provider, , temperature] = args
     expect(systemPrompt).toContain('Seu papel: Redator')

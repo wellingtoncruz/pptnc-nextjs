@@ -29,9 +29,11 @@ import { LLMError } from '@/lib/llm/errors'
 import type { Podcast } from '@/types/podcast'
 import type { Video } from '@/types/video'
 
-import { prepareSitePackageGeneration } from './generate-site-package'
+import { finalizeSitePackageResponse, prepareSitePackageGeneration } from './generate-site-package'
 
 const SRT = '1\n00:00:01,000 --> 00:00:05,000\nOlá\n'
+/** O texto do site recebe a transcrição compactada em blocos de 30 s (decisão de 30/11). */
+const COMPACT = '[00:00:01] Olá'
 
 const episode = {
   id: 'video-1',
@@ -111,11 +113,12 @@ describe('prepareSitePackageGeneration', () => {
     })
   })
 
-  it('chama o LLM pela fila, com o SRT anexado, prompt interpolado, llmConfig e temperatura 0,3', async () => {
+  it('chama o LLM pela fila, com a transcrição compactada anexada, prompt interpolado, llmConfig e temperatura 0,3', async () => {
     await prepared().generate({ save: 'none' })
 
     expect(mockEnqueue).toHaveBeenCalledTimes(1)
-    expect(mockCreateTranscriptionFile).toHaveBeenCalledWith(SRT, 'site-package')
+    // 30/11: a transcrição compactada em blocos de 30 s substitui o SRT cru (só no texto do site).
+    expect(mockCreateTranscriptionFile).toHaveBeenCalledWith(COMPACT, 'site-package')
     const [systemPrompt, userPrompt, , attachment, debugContext, model, provider, , temperature] =
       mockCallGenAI.mock.calls[0]
     expect(systemPrompt).toContain('Seu papel: Redator')
@@ -186,5 +189,131 @@ describe('prepareSitePackageGeneration', () => {
     await expect(prepared().generate({ save: 'overwrite' })).rejects.toMatchObject({ code: 'RATE_LIMIT' })
     expect(mockSaveGeneratedSitePackage).not.toHaveBeenCalled()
     expect(mockCleanupTranscriptionFile).toHaveBeenCalledWith('/tmp/srt.txt')
+  })
+})
+
+describe('lote assíncrono: request e finalize (story 33.7, 30/11)', () => {
+  const claudePodcast = { ...podcast, llmConfig: { provider: 'claude' } } as unknown as Podcast
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    delete process.env.LLM_PROVIDER_OVERRIDE
+    mockSaveGeneratedSitePackageIfAbsent.mockResolvedValue({ saved: true })
+  })
+
+  function preparedFor(pod: Podcast) {
+    const preparation = prepare(episode, pod)
+    if (!preparation.ok) throw new Error('preparation should be ok')
+    return preparation
+  }
+
+  it('request traz o mesmo pedido que o generate passaria ao callGenAI', async () => {
+    mockCreateTranscriptionFile.mockResolvedValue('/tmp/srt.txt')
+    mockCallGenAI.mockResolvedValue({ data: llmData, usage })
+    const preparation = preparedFor(podcast)
+    await preparation.generate({ save: 'none' })
+    const [systemPrompt, userPrompt, , , , model, provider, , temperature] = mockCallGenAI.mock.calls[0]
+
+    expect(preparation.request).toEqual({
+      systemPrompt,
+      userPrompt,
+      attachment: { mimeType: 'text/plain', content: COMPACT },
+      provider,
+      model,
+      temperature,
+    })
+    // O transcrito vai no anexo, não no texto do usuário.
+    expect(preparation.request.userPrompt).not.toContain('00:00:01,000')
+  })
+
+  it('claude sem textModel resolve o modelo padrão do provider (como o callGenAI)', () => {
+    const { request } = preparedFor(claudePodcast)
+    expect(request.provider).toBe('claude')
+    expect(request.model).toBe('claude-sonnet-5-5')
+  })
+
+  it('LLM_PROVIDER_OVERRIDE vence a configuração do podcast (como o factory)', () => {
+    process.env.LLM_PROVIDER_OVERRIDE = 'claude'
+    try {
+      expect(preparedFor({ ...podcast, llmConfig: {} } as unknown as Podcast).request.provider).toBe('claude')
+    } finally {
+      delete process.env.LLM_PROVIDER_OVERRIDE
+    }
+  })
+
+  it('finalize com texto cru: mesmo parse de JSON (tolerante a cerca de código) e gravação if-absent', async () => {
+    const text = '```json\n' + JSON.stringify(llmData) + '\n```'
+    const result = await preparedFor(claudePodcast).finalize({ text }, usage, { save: 'if-absent' })
+    expect(result).toEqual({ saved: true, content, usage, previousStatus: null })
+    expect(mockSaveGeneratedSitePackageIfAbsent).toHaveBeenCalledWith('video-1', content)
+    expect(mockCallGenAI).not.toHaveBeenCalled()
+  })
+
+  it("finalize modo 'none' não grava", async () => {
+    const result = await preparedFor(claudePodcast).finalize({ text: JSON.stringify(llmData) }, usage, { save: 'none' })
+    expect(result).toEqual({ saved: false, reason: 'NOT_PERSISTED', content, usage })
+    expect(mockSaveGeneratedSitePackageIfAbsent).not.toHaveBeenCalled()
+  })
+
+  it("finalize 'if-absent' com pacote já existente: não sobrescreve (coletar duas vezes é seguro)", async () => {
+    mockSaveGeneratedSitePackageIfAbsent.mockResolvedValue({ saved: false })
+    const result = await preparedFor(claudePodcast).finalize({ data: llmData }, usage, { save: 'if-absent' })
+    expect(result).toEqual({ saved: false, reason: 'ALREADY_HAS_PACKAGE', content, usage })
+    expect(mockSaveGeneratedSitePackage).not.toHaveBeenCalled()
+  })
+
+  it('texto que não é JSON vira PARSE_ERROR com o custo e nada é gravado', async () => {
+    const error = await preparedFor(claudePodcast)
+      .finalize({ text: 'não é json' }, usage, { save: 'if-absent' })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(LLMError)
+    expect((error as LLMError).code).toBe('PARSE_ERROR')
+    expect((error as LLMError).failedCall?.response).toBe('não é json')
+    expect((error as LLMError).failedCall?.usage).toEqual(usage)
+    expect(mockSaveGeneratedSitePackageIfAbsent).not.toHaveBeenCalled()
+  })
+
+  it('INVALID_RESPONSE leva o custo com o fator do lote (50%)', async () => {
+    const bad = JSON.stringify({ ...llmData, keyPoints: llmData.keyPoints.slice(0, 3) })
+    const bigUsage = { promptTokens: 100_000, completionTokens: 20_000, totalTokens: 120_000 }
+    const full = (await preparedFor(claudePodcast)
+      .finalize({ text: bad }, bigUsage, { save: 'none' })
+      .catch((e: unknown) => e)) as LLMError
+    const half = (await preparedFor(claudePodcast)
+      .finalize({ text: bad }, bigUsage, { save: 'none', costFactor: 0.5 })
+      .catch((e: unknown) => e)) as LLMError
+    expect(full.code).toBe('INVALID_RESPONSE')
+    expect(half.code).toBe('INVALID_RESPONSE')
+    expect(full.failedCall?.estimatedCostUsd).toBeGreaterThan(0)
+    expect(half.failedCall?.estimatedCostUsd).toBeCloseTo((full.failedCall?.estimatedCostUsd ?? 0) / 2, 10)
+  })
+
+  it('formato não reconhecido (compactada vazia, SRT não vazio): envia o SRT cru, como antes', () => {
+    const vtt = 'WEBVTT\n\n00:01.000 --> 00:04.000\nOlá\n'
+    const preparation = prepare({ ...episode, transcriptionSRT: vtt } as Video, claudePodcast)
+    if (!preparation.ok) throw new Error('should be ok')
+    expect(preparation.request.attachment).toEqual({ mimeType: 'text/plain', content: vtt })
+  })
+
+  it('finalizeSitePackageResponse depende só de id, duração e modelo do custo (sem prompt nem transcrição)', async () => {
+    const result = await finalizeSitePackageResponse(
+      { videoId: 'video-9', duration: 3600, costModel: 'claude-sonnet-5-5' },
+      { text: JSON.stringify(llmData) },
+      usage,
+      { save: 'if-absent' }
+    )
+    expect(result).toEqual({ saved: true, content, usage, previousStatus: null })
+    expect(mockSaveGeneratedSitePackageIfAbsent).toHaveBeenCalledWith('video-9', content)
+  })
+
+  it('finalizeSitePackageResponse: minuto fora da duração relida é INVALID_RESPONSE', async () => {
+    const error = await finalizeSitePackageResponse(
+      { videoId: 'video-9', duration: 1000, costModel: 'claude-sonnet-5-5' },
+      { data: llmData },
+      usage,
+      { save: 'if-absent', costFactor: 0.5 }
+    ).catch((e: unknown) => e)
+    expect((error as LLMError).code).toBe('INVALID_RESPONSE')
+    expect(mockSaveGeneratedSitePackageIfAbsent).not.toHaveBeenCalled()
   })
 })
