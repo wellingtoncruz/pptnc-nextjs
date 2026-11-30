@@ -552,7 +552,7 @@ describe("story 33.6: texto revisado na página e na descrição declarada", () 
     "Neste episódio falamos de arquitetura de software em empresas grandes, dos erros mais comuns na adoção de microsserviços e de como medir se a mudança valeu a pena para o time e para o negócio.";
   const sitePackage = {
     summary,
-    keyPoints: [{ time: 192, text: "Quando microsserviços não valem a pena" }],
+    keyPoints: ["Quando microsserviços não valem a pena"],
     guestsText: "A convidada lidera a engenharia de uma fintech.",
   };
 

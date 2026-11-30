@@ -6,6 +6,5 @@ export type {
 
   EpisodeStatistics,
   EpisodeContentDetails,
-  EpisodeKeyPoint,
   EpisodeSitePackage,
 } from "@pptnc/types";

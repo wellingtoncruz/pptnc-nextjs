@@ -47,8 +47,8 @@ export interface ContentTabsProps {
 }
 
 /**
- * ContentTabs component for organizing description and transcript in tabs
- * Both contents are rendered in the initial HTML for SEO (no lazy loading)
+ * Abas do episódio, na ordem Capítulos → Descrição → Transcrição (decisão de 30/11/2026);
+ * Capítulos abre por padrão. Os três textos ficam no HTML inicial (SEO, story 33.26)
  * Timestamps in transcript are clickable and sync with video player
  */
 export function ContentTabs({
@@ -83,8 +83,8 @@ export function ContentTabs({
       if (initialTab === "capitulos" && hasChapters) return "capitulos";
       if (initialTab === "transcricao" && hasTranscript) return "transcricao";
     }
-    // Fallback to first available tab
-    return hasDescription ? "descricao" : hasChapters ? "capitulos" : "transcricao";
+    // Sem deep link válido: Capítulos; sem capítulos, Descrição; sem descrição, Transcrição
+    return hasChapters ? "capitulos" : hasDescription ? "descricao" : "transcricao";
   };
   const defaultTab = getDefaultTab();
 
@@ -102,15 +102,6 @@ export function ContentTabs({
       </h2>
       <Tabs defaultValue={defaultTab} className="w-full">
         <TabsList className="h-auto gap-1 bg-primary/10 p-1.5 border border-primary/20">
-          {hasDescription && (
-            <TabsTrigger
-              value="descricao"
-              className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
-            >
-              <FileText className="mr-1.5 h-4 w-4" />
-              Descrição
-            </TabsTrigger>
-          )}
           {hasChapters && (
             <TabsTrigger
               value="capitulos"
@@ -118,6 +109,15 @@ export function ContentTabs({
             >
               <List className="mr-1.5 h-4 w-4" />
               Capítulos
+            </TabsTrigger>
+          )}
+          {hasDescription && (
+            <TabsTrigger
+              value="descricao"
+              className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+            >
+              <FileText className="mr-1.5 h-4 w-4" />
+              Descrição
             </TabsTrigger>
           )}
           {hasTranscript && (
@@ -135,24 +135,6 @@ export function ContentTabs({
             Só existe no HTML do servidor: no navegador o React já marca o contêiner. */}
         {!isClient && (
           <script dangerouslySetInnerHTML={{ __html: COLLAPSE_TABS_SCRIPT }} />
-        )}
-
-        {/* Description Tab - forceMount mantém o texto no HTML; a recolha é do CSS com o contêiner marcado */}
-        {hasDescription && (
-          <TabsContent
-            value="descricao"
-            className="mt-4"
-            forceMount
-          >
-            <h2 data-tab-heading="" className="mb-2 text-lg font-semibold text-primary">
-              Descrição
-            </h2>
-            <div className="rounded-md border p-4 md:max-h-[500px] md:overflow-y-auto">
-              <p className="whitespace-pre-line text-lg leading-relaxed text-muted-foreground">
-                {description}
-              </p>
-            </div>
-          </TabsContent>
         )}
 
         {/* Chapters Tab - forceMount mantém o texto no HTML */}
@@ -199,6 +181,24 @@ export function ContentTabs({
                   );
                 })}
               </ul>
+            </div>
+          </TabsContent>
+        )}
+
+        {/* Description Tab - forceMount mantém o texto no HTML; a recolha é do CSS com o contêiner marcado */}
+        {hasDescription && (
+          <TabsContent
+            value="descricao"
+            className="mt-4"
+            forceMount
+          >
+            <h2 data-tab-heading="" className="mb-2 text-lg font-semibold text-primary">
+              Descrição
+            </h2>
+            <div className="rounded-md border p-4 md:max-h-[500px] md:overflow-y-auto">
+              <p className="whitespace-pre-line text-lg leading-relaxed text-muted-foreground">
+                {description}
+              </p>
             </div>
           </TabsContent>
         )}

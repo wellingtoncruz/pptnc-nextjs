@@ -1,41 +1,27 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, it, expect } from "vitest";
+import { render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
-
-const { seekTo, trackTimestampClick } = vi.hoisted(() => ({
-  seekTo: vi.fn(),
-  trackTimestampClick: vi.fn(),
-}));
-vi.mock("./youtube-context", () => ({
-  useYouTubeOptional: () => ({ seekTo }),
-}));
-vi.mock("@/lib/analytics", () => ({ trackTimestampClick }));
 
 import { EpisodeSitePackage } from "./episode-site-package";
 
 const sitePackage = {
   summary: "Primeira frase do resumo.\n\nSegundo parágrafo do resumo.",
   keyPoints: [
-    { time: 192, text: "Ponto aos três minutos" },
-    { time: 700, text: "Ponto aos onze minutos" },
-    { time: 1445, text: "Ponto aos vinte e quatro minutos" },
+    "Primeiro ponto principal",
+    "Segundo ponto principal",
+    "Terceiro ponto principal",
   ],
   guestsText: "Texto dos convidados",
 };
 
 describe("EpisodeSitePackage (story 33.6)", () => {
-  beforeEach(() => {
-    seekTo.mockReset();
-    trackTimestampClick.mockReset();
-  });
-
   it("sem pacote não renderiza nada", () => {
-    const { container } = render(<EpisodeSitePackage episodeId="abc" />);
+    const { container } = render(<EpisodeSitePackage />);
     expect(container.firstChild).toBeNull();
   });
 
   it("mostra a seção Sobre este episódio com o resumo em parágrafos", () => {
-    render(<EpisodeSitePackage sitePackage={sitePackage} episodeId="abc" />);
+    render(<EpisodeSitePackage sitePackage={sitePackage} />);
     const section = screen.getByRole("region", { name: "Sobre este episódio" });
     expect(screen.getByRole("heading", { level: 2, name: "Sobre este episódio" })).toBeInTheDocument();
     const paragraphs = section.querySelectorAll("p");
@@ -45,34 +31,36 @@ describe("EpisodeSitePackage (story 33.6)", () => {
     ]);
   });
 
-  it("Pontos principais abaixo do resumo, cada um com o minuto", () => {
-    render(<EpisodeSitePackage sitePackage={sitePackage} episodeId="abc" />);
+  it("Pontos principais abaixo do resumo, em bullets só com o texto (30/11/2026)", () => {
+    render(<EpisodeSitePackage sitePackage={sitePackage} />);
     expect(screen.getByRole("heading", { level: 3, name: "Pontos principais" })).toBeInTheDocument();
-    const items = screen.getByRole("list", { name: "Pontos principais" }).querySelectorAll("li");
+    const list = screen.getByRole("list", { name: "Pontos principais" });
+    expect(list).toHaveClass("list-disc");
+    const items = list.querySelectorAll("li");
     expect(Array.from(items).map((li) => li.textContent)).toEqual([
-      "3:12Ponto aos três minutos",
-      "11:40Ponto aos onze minutos",
-      "24:05Ponto aos vinte e quatro minutos",
+      "Primeiro ponto principal",
+      "Segundo ponto principal",
+      "Terceiro ponto principal",
     ]);
   });
 
-  it("o minuto leva o player ao ponto, como nos capítulos", () => {
-    render(<EpisodeSitePackage sitePackage={sitePackage} episodeId="abc" />);
-    fireEvent.click(screen.getByRole("button", { name: "Ir para 11:40 no vídeo" }));
-    expect(seekTo).toHaveBeenCalledWith(700);
-    expect(trackTimestampClick).toHaveBeenCalledWith("abc", 700, "key_points");
+  it("os pontos não têm minuto nem link de tempo", () => {
+    render(<EpisodeSitePackage sitePackage={sitePackage} />);
+    const list = screen.getByRole("list", { name: "Pontos principais" });
+    expect(list.querySelector("button, a")).toBeNull();
+    expect(list.textContent).not.toMatch(/\d+:\d{2}/);
   });
 
   it("o texto está no HTML do servidor", () => {
-    const html = renderToString(<EpisodeSitePackage sitePackage={sitePackage} episodeId="abc" />);
+    const html = renderToString(<EpisodeSitePackage sitePackage={sitePackage} />);
     expect(html).toContain("Primeira frase do resumo.");
-    expect(html).toContain("Ponto aos vinte e quatro minutos");
+    expect(html).toContain("Terceiro ponto principal");
     expect(html).not.toMatch(/\shidden(=|\s|>)/);
     expect(html).not.toContain('aria-hidden="true"');
   });
 
   it("sem pontos não mostra o título Pontos principais", () => {
-    render(<EpisodeSitePackage sitePackage={{ ...sitePackage, keyPoints: [] }} episodeId="abc" />);
+    render(<EpisodeSitePackage sitePackage={{ ...sitePackage, keyPoints: [] }} />);
     expect(screen.queryByText("Pontos principais")).toBeNull();
   });
 });

@@ -86,7 +86,7 @@ function EpisodeContent({
       <SocialActions episodeUrl={episodeUrl} episodeTitle={episode.title} />
 
       {/* 3a. Sobre este episódio: resumo e pontos principais, só quando Revisado (Story 33.6) */}
-      <EpisodeSitePackage sitePackage={episode.sitePackage} episodeId={episode.youtubeId} />
+      <EpisodeSitePackage sitePackage={episode.sitePackage} />
 
       {/* 4. Descrição + Capítulos + Transcrição em Abas */}
       <ContentTabs

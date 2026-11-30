@@ -1,12 +1,14 @@
 import { logger } from "@/lib/logger";
 
-import type { EpisodeKeyPoint, EpisodeSitePackage } from "@/types";
+import type { EpisodeSitePackage } from "@/types";
 
 /**
  * Story 33.6: leitura do texto revisado gravado pela IAra.
  *
  * Contratos (specs 33.3 e 33.10):
- * - episódio: `sitePackage = { status, summary, keyPoints[{time, text}], guestsText, generatedAt, reviewedAt? }`
+ * - episódio: `sitePackage = { status, summary, keyPoints: string[], guestsText, generatedAt, reviewedAt? }`
+ *   (desde 30/11/2026 os pontos são texto puro, sem minuto; o formato antigo
+ *   `[{time, text}]` ainda é aceito e vira só o texto)
  * - tema: `siteIntro = { status, text, generatedAt, reviewedAt? }`
  *
  * Só passa o que está `reviewed` e bem formado. Rascunho ou ausência devolvem
@@ -24,14 +26,15 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function isKeyPoint(value: unknown): value is EpisodeKeyPoint {
-  return (
-    isRecord(value) &&
-    typeof value.time === "number" &&
-    Number.isFinite(value.time) &&
-    value.time >= 0 &&
-    isNonEmptyString(value.text)
-  );
+/**
+ * Texto do ponto principal, ou `null` quando o item é inválido.
+ * Aceita a frase pura (contrato atual) e o formato antigo `{time, text}`,
+ * do qual só o texto é aproveitado: o site não mostra mais o minuto.
+ */
+function readKeyPoint(value: unknown): string | null {
+  if (isNonEmptyString(value)) return value;
+  if (isRecord(value) && isNonEmptyString(value.text)) return value.text;
+  return null;
 }
 
 /** Status do campo, ou `null` quando ele não é um objeto com status conhecido. */
@@ -68,7 +71,8 @@ export function parseSitePackage(
     warnMalformed("sitePackage", context, "resumo ausente ou inválido");
     return undefined;
   }
-  if (!Array.isArray(pkg.keyPoints) || !pkg.keyPoints.every(isKeyPoint)) {
+  const keyPoints = Array.isArray(pkg.keyPoints) ? pkg.keyPoints.map(readKeyPoint) : null;
+  if (keyPoints === null || keyPoints.some((point) => point === null)) {
     warnMalformed("sitePackage", context, "pontos principais ausentes ou inválidos");
     return undefined;
   }
@@ -79,7 +83,7 @@ export function parseSitePackage(
 
   return {
     summary: pkg.summary,
-    keyPoints: pkg.keyPoints.map((point) => ({ time: point.time, text: point.text })),
+    keyPoints: keyPoints as string[],
     guestsText: pkg.guestsText,
   };
 }

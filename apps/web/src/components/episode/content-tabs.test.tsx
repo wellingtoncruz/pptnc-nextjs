@@ -202,7 +202,7 @@ describe("ContentTabs", () => {
       expect(screen.queryByRole("tab", { name: /capítulos/i })).not.toBeInTheDocument();
     });
 
-    it("renders chapters tab between description and transcript tabs", () => {
+    it("ordem das abas: Capítulos, Descrição, Transcrição (30/11/2026)", () => {
       render(
         <ContentTabs
           description={mockDescription}
@@ -212,9 +212,58 @@ describe("ContentTabs", () => {
       );
 
       const tabs = screen.getAllByRole("tab");
-      expect(tabs[0]).toHaveTextContent(/descrição/i);
-      expect(tabs[1]).toHaveTextContent(/capítulos/i);
+      expect(tabs).toHaveLength(3);
+      expect(tabs[0]).toHaveTextContent(/capítulos/i);
+      expect(tabs[1]).toHaveTextContent(/descrição/i);
       expect(tabs[2]).toHaveTextContent(/transcrição/i);
+    });
+
+    it("com capítulos, Capítulos abre por padrão", () => {
+      render(
+        <ContentTabs
+          description={mockDescription}
+          transcriptParagraphs={mockParagraphs}
+          chapters={mockChapters}
+        />
+      );
+
+      expect(screen.getByRole("tab", { name: /capítulos/i })).toHaveAttribute("data-state", "active");
+      expect(screen.getByRole("tab", { name: /descrição/i })).toHaveAttribute("data-state", "inactive");
+      expect(screen.getByRole("tab", { name: /transcrição/i })).toHaveAttribute("data-state", "inactive");
+    });
+
+    it("sem capítulos: a aba não aparece e Descrição abre por padrão", () => {
+      render(
+        <ContentTabs description={mockDescription} transcriptParagraphs={mockParagraphs} chapters={[]} />
+      );
+
+      expect(screen.queryByRole("tab", { name: /capítulos/i })).toBeNull();
+      const tabs = screen.getAllByRole("tab");
+      expect(tabs[0]).toHaveTextContent(/descrição/i);
+      expect(tabs[1]).toHaveTextContent(/transcrição/i);
+      expect(tabs[0]).toHaveAttribute("data-state", "active");
+    });
+
+    it("sem capítulos e sem descrição: Transcrição abre por padrão", () => {
+      render(<ContentTabs transcriptParagraphs={mockParagraphs} />);
+
+      expect(screen.getByRole("tab", { name: /transcrição/i })).toHaveAttribute("data-state", "active");
+    });
+
+    it("painéis no HTML do servidor na ordem Capítulos, Descrição, Transcrição", () => {
+      const html = renderToString(
+        <ContentTabs
+          description={mockDescription}
+          transcriptParagraphs={mockParagraphs}
+          chapters={mockChapters}
+        />
+      );
+      const chapters = html.indexOf("Desenvolvimento Principal");
+      const description = html.indexOf(mockDescription);
+      const transcript = html.indexOf("Hoje vamos falar sobre microsserviços.");
+      expect(chapters).toBeGreaterThan(-1);
+      expect(description).toBeGreaterThan(chapters);
+      expect(transcript).toBeGreaterThan(description);
     });
 
     it("renders all chapter topics", () => {
@@ -365,6 +414,32 @@ describe("ContentTabs", () => {
         expect(transcriptTab).toHaveAttribute("data-state", "active");
       });
 
+      it("?tab=descricao abre a Descrição mesmo com capítulos", () => {
+        render(
+          <ContentTabs
+            description={mockDescription}
+            chapters={mockChapters}
+            transcriptParagraphs={mockParagraphs}
+            initialTab="descricao"
+          />
+        );
+
+        expect(screen.getByRole("tab", { name: /descrição/i })).toHaveAttribute("data-state", "active");
+        expect(screen.getByRole("tab", { name: /capítulos/i })).toHaveAttribute("data-state", "inactive");
+      });
+
+      it("?tab=capitulos sem capítulos cai na Descrição", () => {
+        render(
+          <ContentTabs
+            description={mockDescription}
+            transcriptParagraphs={mockParagraphs}
+            initialTab="capitulos"
+          />
+        );
+
+        expect(screen.getByRole("tab", { name: /descrição/i })).toHaveAttribute("data-state", "active");
+      });
+
       it("falls back to first available tab if initialTab content is missing", () => {
         render(
           <ContentTabs
@@ -495,8 +570,8 @@ describe("ContentTabs", () => {
           expect(getComputedStyle(panel).display).not.toBe("none");
         }
         expect(list.map((p) => p.textContent)).toEqual([
-          expect.stringContaining(mockDescription),
           expect.stringContaining("Desenvolvimento Principal"),
+          expect.stringContaining(mockDescription),
           expect.stringContaining("microsserviços"),
         ]);
       } finally {
@@ -509,8 +584,8 @@ describe("ContentTabs", () => {
       try {
         const headings = panels(host).map((panel) => panel.querySelector("h2"));
         expect(headings.map((h) => h?.textContent?.trim())).toEqual([
-          "Descrição",
           "Capítulos",
+          "Descrição",
           "Transcrição",
         ]);
         for (const h of headings) {
@@ -553,7 +628,7 @@ describe("ContentTabs", () => {
         const visible = panels(host).filter((p) => getComputedStyle(p).display !== "none");
         expect(visible).toHaveLength(1);
         expect(visible[0]).toHaveAttribute("data-state", "active");
-        expect(visible[0].textContent).toContain(mockDescription);
+        expect(visible[0].textContent).toContain("Desenvolvimento Principal");
         for (const h of host.querySelectorAll("[data-tab-heading]")) {
           expect(getComputedStyle(h).display).toBe("none");
         }
@@ -608,7 +683,7 @@ describe("ContentTabs", () => {
     it.each([
       ["inválido", "nao-existe"],
       ["ausente", undefined],
-    ])("?tab= %s: com o contêiner marcado, só o primeiro painel visível", (_label, tab) => {
+    ])("?tab= %s: com o contêiner marcado, só o primeiro painel (Capítulos) visível", (_label, tab) => {
       const { container } = render(
         <ContentTabs
           description={mockDescription}
@@ -623,7 +698,7 @@ describe("ContentTabs", () => {
       try {
         const visible = visiblePanels(container);
         expect(visible).toHaveLength(1);
-        expect(visible[0].textContent).toContain(mockDescription);
+        expect(visible[0].textContent).toContain("Desenvolvimento Principal");
       } finally {
         style.remove();
       }
@@ -649,7 +724,7 @@ describe("ContentTabs", () => {
         expect(host.querySelector("[data-content-tabs]")).toHaveAttribute("data-tabs-ready");
         const visible = visiblePanels(host);
         expect(visible).toHaveLength(1);
-        expect(visible[0].textContent).toContain(mockDescription);
+        expect(visible[0].textContent).toContain("Desenvolvimento Principal");
       } finally {
         act(() => root?.unmount());
         consoleError.mockRestore();
