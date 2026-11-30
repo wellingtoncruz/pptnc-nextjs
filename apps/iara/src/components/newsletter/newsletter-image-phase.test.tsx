@@ -166,7 +166,8 @@ describe('NewsletterImagePhase', () => {
     expect(promptTextarea).toHaveValue('Detailed description of podcast studio')
   })
 
-  it('shows "Regenerar Imagem" button disabled when prompt unchanged', () => {
+  it('"Regenerar Imagem" reuses the unchanged prompt (new variation, no new prompt)', async () => {
+    const user = userEvent.setup()
     hookReturn = {
       ...defaultHookReturn,
       newsletterStatus: 'image_ready',
@@ -177,7 +178,44 @@ describe('NewsletterImagePhase', () => {
     render(<NewsletterImagePhase videoId="video-1" newsletterStatus="image_ready" />)
 
     const regenButton = screen.getByRole('button', { name: /Regenerar Imagem/i })
-    expect(regenButton).toBeDisabled()
+    expect(regenButton).not.toBeDisabled()
+
+    await user.click(regenButton)
+
+    expect(mockRegenerateFromPrompt).toHaveBeenCalledWith('prompt')
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
+
+  it('"Regenerar Imagem" is disabled when the prompt is emptied', async () => {
+    const user = userEvent.setup()
+    hookReturn = {
+      ...defaultHookReturn,
+      newsletterStatus: 'image_ready',
+      imageUrl: '/api/videos/video-1/newsletter/image?t=123',
+      imagePrompt: 'prompt',
+    }
+
+    render(<NewsletterImagePhase videoId="video-1" newsletterStatus="image_ready" />)
+
+    await user.clear(screen.getByTestId('editable-prompt'))
+
+    expect(screen.getByRole('button', { name: /Regenerar Imagem/i })).toBeDisabled()
+  })
+
+  it('accepts generated prompts longer than 2000 chars (textarea limit = 10000)', () => {
+    const longPrompt = 'a'.repeat(3000)
+    hookReturn = {
+      ...defaultHookReturn,
+      newsletterStatus: 'image_ready',
+      imageUrl: '/api/videos/video-1/newsletter/image?t=123',
+      imagePrompt: longPrompt,
+    }
+
+    render(<NewsletterImagePhase videoId="video-1" newsletterStatus="image_ready" />)
+
+    const promptTextarea = screen.getByTestId('editable-prompt')
+    expect(promptTextarea).toHaveAttribute('maxLength', '10000')
+    expect(promptTextarea).toHaveValue(longPrompt)
   })
 
   it('shows "Novo Prompt + Imagem" button for full regeneration', () => {

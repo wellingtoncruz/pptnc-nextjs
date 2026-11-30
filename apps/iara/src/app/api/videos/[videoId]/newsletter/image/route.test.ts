@@ -446,6 +446,57 @@ describe('POST /api/videos/[videoId]/newsletter/image', () => {
     expect(complete!.data.imagePrompt).toBe('My custom image prompt')
   })
 
+  it('skips Call 1 for an edited prompt longer than 2000 chars (regression)', async () => {
+    mockAuthFn.mockResolvedValue(validSession)
+    mockGetVideoAdmin.mockResolvedValue(validEpisode)
+    mockGetPodcastAdmin.mockResolvedValue(validPodcast)
+    mockCallGenAIImage.mockResolvedValue(validImageResponse)
+    mockUploadNewsletterImage.mockResolvedValue('newsletters/pptnc/video-1/edited.png')
+
+    const longPrompt = 'x'.repeat(3500)
+    const response = await POST(
+      createRequest({ editedPrompt: longPrompt }),
+      createContext('video-1')
+    )
+    const events = await readSSEEvents(response)
+
+    expect(mockCallGenAI).not.toHaveBeenCalled()
+    expect(mockCallGenAIImage).toHaveBeenCalledWith(longPrompt, undefined, undefined)
+    expect(events.find(e => e.event === 'complete')!.data.imagePrompt).toBe(longPrompt)
+  })
+
+  it('returns 400 (and never falls back to Call 1) when editedPrompt exceeds 10000 chars', async () => {
+    mockAuthFn.mockResolvedValue(validSession)
+    mockGetVideoAdmin.mockResolvedValue(validEpisode)
+    mockGetPodcastAdmin.mockResolvedValue(validPodcast)
+
+    const response = await POST(
+      createRequest({ editedPrompt: 'x'.repeat(10_001) }),
+      createContext('video-1')
+    )
+
+    expect(response.status).toBe(400)
+    const json = await response.json()
+    expect(json.error.code).toBe('VALIDATION_ERROR')
+    expect(json.error.message).toContain('10000')
+    expect(mockCallGenAI).not.toHaveBeenCalled()
+    expect(mockCallGenAIImage).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 when additionalContext exceeds 500 chars', async () => {
+    mockAuthFn.mockResolvedValue(validSession)
+    mockGetVideoAdmin.mockResolvedValue(validEpisode)
+    mockGetPodcastAdmin.mockResolvedValue(validPodcast)
+
+    const response = await POST(
+      createRequest({ additionalContext: 'x'.repeat(501) }),
+      createContext('video-1')
+    )
+
+    expect(response.status).toBe(400)
+    expect(mockCallGenAI).not.toHaveBeenCalled()
+  })
+
   it('skips prompt config validation when editedPrompt is provided', async () => {
     mockAuthFn.mockResolvedValue(validSession)
     mockGetVideoAdmin.mockResolvedValue(validEpisode)
