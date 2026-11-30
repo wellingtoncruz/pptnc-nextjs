@@ -256,10 +256,18 @@ describe("EpisodeYouTubeWrapper", () => {
       window.history.pushState({}, "", "/");
     });
 
-    it("sem query, a aba padrão é Descrição", () => {
+    it("sem query, a aba padrão é Capítulos (30/11/2026)", () => {
       renderAt("/episodios/test-episode");
 
-      expect(screen.getByRole("tab", { name: /descrição/i, selected: true })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /capítulos/i, selected: true })).toBeInTheDocument();
+    });
+
+    it("?tab=descricao ativa a aba Descrição", async () => {
+      renderAt("/episodios/test-episode?tab=descricao");
+
+      expect(
+        await screen.findByRole("tab", { name: /descrição/i, selected: true })
+      ).toBeInTheDocument();
     });
 
     it("?tab=transcricao ativa a aba Transcrição", async () => {
@@ -285,7 +293,7 @@ describe("EpisodeYouTubeWrapper", () => {
     it("t e tab inválidos são ignorados", () => {
       renderAt("/episodios/test-episode?t=abc&tab=xpto");
 
-      expect(screen.getByRole("tab", { name: /descrição/i, selected: true })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /capítulos/i, selected: true })).toBeInTheDocument();
       expect(document.querySelector("li.ring-2")).toBeNull();
     });
 
@@ -432,10 +440,7 @@ describe("EpisodeYouTubeWrapper", () => {
   describe("story 33.6: texto revisado", () => {
     const sitePackage = {
       summary: "Resumo revisado do episódio sobre arquitetura.",
-      keyPoints: [
-        { time: 192, text: "Primeiro ponto revisado" },
-        { time: 700, text: "Segundo ponto revisado" },
-      ],
+      keyPoints: ["Primeiro ponto revisado", "Segundo ponto revisado"],
       guestsText: "Texto revisado sobre a convidada.",
     };
     const withPackage = {

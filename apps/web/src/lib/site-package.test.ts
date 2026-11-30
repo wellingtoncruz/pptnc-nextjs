@@ -13,10 +13,7 @@ const timestamp = { toDate: () => new Date("2026-11-28T10:00:00Z") };
 const reviewed = {
   status: "reviewed",
   summary: "Resumo do episódio.",
-  keyPoints: [
-    { time: 60, text: "Um" },
-    { time: 120, text: "Dois" },
-  ],
+  keyPoints: ["Um", "Dois"],
   guestsText: "Sobre os convidados.",
   generatedAt: timestamp,
   reviewedAt: timestamp,
@@ -28,12 +25,34 @@ describe("parseSitePackage (story 33.6)", () => {
   it("Revisado e bem formado: devolve só resumo, pontos e texto dos convidados", () => {
     expect(parseSitePackage(reviewed)).toEqual({
       summary: "Resumo do episódio.",
+      keyPoints: ["Um", "Dois"],
+      guestsText: "Sobre os convidados.",
+    });
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("formato antigo dos pontos ({time, text}): aceito, fica só o texto", () => {
+    const legacy = {
+      ...reviewed,
       keyPoints: [
         { time: 60, text: "Um" },
         { time: 120, text: "Dois" },
       ],
-      guestsText: "Sobre os convidados.",
-    });
+    };
+    expect(parseSitePackage(legacy)?.keyPoints).toEqual(["Um", "Dois"]);
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("formato antigo com minuto inválido: o minuto é ignorado, o texto passa", () => {
+    const legacy = {
+      ...reviewed,
+      keyPoints: [
+        { time: "00:01:00", text: "Um" },
+        { time: -1, text: "Dois" },
+        { text: "Três" },
+      ],
+    };
+    expect(parseSitePackage(legacy)?.keyPoints).toEqual(["Um", "Dois", "Três"]);
     expect(mockLogger.warn).not.toHaveBeenCalled();
   });
 
@@ -58,10 +77,10 @@ describe("parseSitePackage (story 33.6)", () => {
     ["resumo com tipo errado", { ...reviewed, summary: 42 }],
     ["pontos ausentes", { ...reviewed, keyPoints: undefined }],
     ["pontos com tipo errado", { ...reviewed, keyPoints: "1, 2" }],
-    ["minuto em texto", { ...reviewed, keyPoints: [{ time: "00:01:00", text: "Um" }] }],
-    ["minuto negativo", { ...reviewed, keyPoints: [{ time: -1, text: "Um" }] }],
-    ["minuto não finito", { ...reviewed, keyPoints: [{ time: Infinity, text: "Um" }] }],
-    ["ponto sem texto", { ...reviewed, keyPoints: [{ time: 1, text: "" }] }],
+    ["ponto vazio", { ...reviewed, keyPoints: ["Um", "   "] }],
+    ["ponto com tipo errado", { ...reviewed, keyPoints: ["Um", 42] }],
+    ["ponto antigo sem texto", { ...reviewed, keyPoints: [{ time: 1, text: "" }] }],
+    ["ponto antigo com texto de tipo errado", { ...reviewed, keyPoints: [{ time: 1, text: 7 }] }],
     ["ponto nulo", { ...reviewed, keyPoints: [null] }],
     ["texto dos convidados ausente", { ...reviewed, guestsText: undefined }],
     ["texto dos convidados com tipo errado", { ...reviewed, guestsText: ["a"] }],

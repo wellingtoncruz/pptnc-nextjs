@@ -13,9 +13,7 @@ export type TimestampClickSource =
   | "transcript"
   | "chapters"
   | "related"
-  | "share"
-  /** Pontos principais do texto revisado (story 33.6) */
-  | "key_points";
+  | "share";
 
 /**
  * Checks if the user has enabled Do Not Track in their browser

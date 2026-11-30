@@ -1825,7 +1825,7 @@ describe("story 33.6: pacote do episódio e introdução do tema", () => {
   const reviewedPackage = {
     status: "reviewed",
     summary: "Resumo revisado.",
-    keyPoints: [{ time: 60, text: "Ponto" }],
+    keyPoints: ["Ponto"],
     guestsText: "Sobre os convidados.",
     generatedAt: { toDate: () => new Date("2026-11-28T10:00:00Z") },
     reviewedAt: { toDate: () => new Date("2026-11-28T11:00:00Z") },
@@ -1852,7 +1852,7 @@ describe("story 33.6: pacote do episódio e introdução do tema", () => {
     const episode = await episodeWithDoc({ sitePackage: reviewedPackage });
     expect(episode?.sitePackage).toEqual({
       summary: "Resumo revisado.",
-      keyPoints: [{ time: 60, text: "Ponto" }],
+      keyPoints: ["Ponto"],
       guestsText: "Sobre os convidados.",
     });
   });

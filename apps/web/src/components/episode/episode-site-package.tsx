@@ -2,7 +2,6 @@
 
 import { useId } from "react";
 
-import { TimestampLink } from "./timestamp-link";
 import { toParagraphs } from "@/lib/paragraphs";
 import { cn } from "@/lib/utils";
 
@@ -11,17 +10,16 @@ import type { EpisodeSitePackage as SitePackage } from "@/types";
 export interface EpisodeSitePackageProps {
   /** Pacote Revisado do episódio (story 33.6); sem ele, nada é mostrado */
   sitePackage?: SitePackage;
-  /** ID do vídeo, para o analytics do link de minuto */
-  episodeId: string;
   className?: string;
 }
 
 /**
  * Story 33.6: seção "Sobre este episódio", com o resumo e, abaixo dele,
- * "Pontos principais". O minuto de cada ponto leva o player ao ponto, como
- * nos capítulos. Texto no fluxo do HTML, sem bloco oculto.
+ * "Pontos principais" em bullets de texto puro, sem minuto (decisão de
+ * 30/11/2026: o minuto confundia com os capítulos). Texto no fluxo do HTML,
+ * sem bloco oculto.
  */
-export function EpisodeSitePackage({ sitePackage, episodeId, className }: EpisodeSitePackageProps) {
+export function EpisodeSitePackage({ sitePackage, className }: EpisodeSitePackageProps) {
   const headingId = useId();
   const keyPointsHeadingId = useId();
 
@@ -47,12 +45,12 @@ export function EpisodeSitePackage({ sitePackage, episodeId, className }: Episod
           <h3 id={keyPointsHeadingId} className="text-lg font-semibold">
             Pontos principais
           </h3>
-          <ul className="space-y-2" aria-labelledby={keyPointsHeadingId}>
+          <ul
+            className="list-disc space-y-2 pl-5 text-muted-foreground marker:text-primary"
+            aria-labelledby={keyPointsHeadingId}
+          >
             {sitePackage.keyPoints.map((point, index) => (
-              <li key={`${point.time}-${index}`} className="flex items-baseline gap-3">
-                <TimestampLink seconds={point.time} episodeId={episodeId} source="key_points" />
-                <span className="flex-1 text-muted-foreground">{point.text}</span>
-              </li>
+              <li key={index}>{point}</li>
             ))}
           </ul>
         </div>
