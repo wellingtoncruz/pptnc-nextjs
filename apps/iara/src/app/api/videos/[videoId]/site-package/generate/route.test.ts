@@ -94,9 +94,10 @@ function createContext(videoId = 'video-1') {
   return { params: Promise.resolve({ videoId }) }
 }
 
-function createRequest(query = '') {
+function createRequest(query = '', body?: unknown) {
   return new Request(`http://localhost/api/videos/video-1/site-package/generate${query}`, {
     method: 'POST',
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
 }
 
@@ -340,6 +341,50 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
     const res = await POST(createRequest(), createContext())
     expect(res.status).toBe(429)
     expect(mockSaveGeneratedSitePackage).not.toHaveBeenCalled()
+  })
+
+  describe('onlyIfAbsent (geração automática, revisão de 30/11/2026)', () => {
+    it('episódio já com pacote: não chama o LLM, não grava e devolve alreadyExists', async () => {
+      mockGetVideoAdmin.mockResolvedValue({ ...validEpisode, sitePackage: { status: 'reviewed' } })
+      const res = await POST(createRequest('', { onlyIfAbsent: true }), createContext())
+      expect(res.status).toBe(200)
+      expect((await res.json()).data).toEqual({ alreadyExists: true })
+      expect(mockCallGenAI).not.toHaveBeenCalled()
+      expect(mockSaveGeneratedSitePackage).not.toHaveBeenCalled()
+      expect(mockSaveGeneratedSitePackageIfAbsent).not.toHaveBeenCalled()
+    })
+
+    it('async com pacote existente: job termina na hora com alreadyExists, sem LLM', async () => {
+      mockGetVideoAdmin.mockResolvedValue({ ...validEpisode, sitePackage: { status: 'draft' } })
+      const res = await POST(createRequest('?mode=async', { onlyIfAbsent: true }), createContext())
+      expect(res.status).toBe(202)
+      await flush()
+      const complete = mockUpdateJob.mock.calls.find((c) => c[2].status === 'complete')
+      expect(complete![2].result).toEqual({ alreadyExists: true })
+      expect(mockCallGenAI).not.toHaveBeenCalled()
+    })
+
+    it("sem pacote: gera com save 'if-absent' (nunca sobrescreve)", async () => {
+      mockSaveGeneratedSitePackageIfAbsent.mockResolvedValue({ saved: true })
+      const res = await POST(createRequest('', { onlyIfAbsent: true }), createContext())
+      expect(res.status).toBe(200)
+      expect(mockGenerateSaveModes).toEqual(['if-absent'])
+      expect(mockSaveGeneratedSitePackage).not.toHaveBeenCalled()
+      expect((await res.json()).data.keyPoints).toHaveLength(5)
+    })
+
+    it('corrida: pacote gravado durante a geração → alreadyExists, nada sobrescrito', async () => {
+      mockSaveGeneratedSitePackageIfAbsent.mockResolvedValue({ saved: false })
+      const res = await POST(createRequest('', { onlyIfAbsent: true }), createContext())
+      expect((await res.json()).data).toEqual({ alreadyExists: true })
+      expect(mockSaveGeneratedSitePackage).not.toHaveBeenCalled()
+    })
+
+    it("sem o corpo (Regerar): continua 'overwrite'", async () => {
+      mockGetVideoAdmin.mockResolvedValue({ ...validEpisode, sitePackage: { status: 'draft' } })
+      await POST(createRequest(), createContext())
+      expect(mockGenerateSaveModes).toEqual(['overwrite'])
+    })
   })
 
   describe('async mode', () => {

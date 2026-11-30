@@ -6,11 +6,13 @@ vi.mock('@/lib/auth', () => ({ auth: () => mockAuthFn() }))
 vi.mock('@/lib/firebase/config', () => ({ PODCAST_ID: 'pptnc' }))
 
 const mockPatchTopicIntroText = vi.fn()
+const mockGetSiteTopic = vi.fn()
 vi.mock('@/lib/firebase/topics-admin', async () => {
   const actual = await vi.importActual<typeof import('@/lib/firebase/topics-admin')>('@/lib/firebase/topics-admin')
   return {
     SiteTopicIntroStateError: actual.SiteTopicIntroStateError,
     patchTopicIntroText: (...args: unknown[]) => mockPatchTopicIntroText(...args),
+    getSiteTopic: (...args: unknown[]) => mockGetSiteTopic(...args),
   }
 })
 vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
@@ -18,7 +20,7 @@ vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
 import { SiteTopicIntroStateError } from '@/lib/firebase/topics-admin'
 import { SITE_TOPIC_INTRO_MAX_LENGTH } from '@/lib/schemas/site-package'
 
-import { PATCH } from './route'
+import { GET, PATCH } from './route'
 
 const session = { user: { id: 'u1' }, expires: new Date(Date.now() + 86400000).toISOString() } as Session
 
@@ -33,6 +35,38 @@ function createRequest(body: unknown) {
     body: typeof body === 'string' ? body : JSON.stringify(body),
   })
 }
+
+describe('GET /api/site/topics/[topicId] (releitura antes da geração automática)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockAuthFn.mockResolvedValue(session)
+  })
+
+  it('devolve a introdução em ISO e o estado cru, com o id decodificado', async () => {
+    mockGetSiteTopic.mockResolvedValue({
+      id: 'Inteligência Artificial',
+      name: 'Inteligência Artificial',
+      siteIntro: { status: 'draft', text: 'Intro', generatedAt: { toDate: () => new Date('2026-11-30T10:00:00Z') } },
+      siteIntroStatus: 'draft',
+    })
+    const res = await GET(new Request('http://localhost/api/site/topics/x'), createContext())
+    expect(res.status).toBe(200)
+    expect(mockGetSiteTopic).toHaveBeenCalledWith('pptnc', 'Inteligência Artificial')
+    expect((await res.json()).data).toEqual({
+      id: 'Inteligência Artificial',
+      name: 'Inteligência Artificial',
+      siteIntro: { status: 'draft', text: 'Intro', generatedAt: '2026-11-30T10:00:00.000Z' },
+      siteIntroStatus: 'draft',
+    })
+  })
+
+  it('404 para tema inexistente, 401 sem sessão', async () => {
+    mockGetSiteTopic.mockResolvedValue(null)
+    expect((await GET(new Request('http://localhost/api/site/topics/x'), createContext())).status).toBe(404)
+    mockAuthFn.mockResolvedValue(null)
+    expect((await GET(new Request('http://localhost/api/site/topics/x'), createContext())).status).toBe(401)
+  })
+})
 
 describe('PATCH /api/site/topics/[topicId]', () => {
   beforeEach(() => {

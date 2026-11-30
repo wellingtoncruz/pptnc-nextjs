@@ -32,6 +32,8 @@ export async function GET(): Promise<NextResponse> {
           name: topic.name,
           episodeCount: topic.episodeCount,
           siteIntro: topic.siteIntro ? serializeSiteTopicIntro(topic.siteIntro) : null,
+          // Estado cru: introdução gravada mas inválida não aparece como Nova.
+          siteIntroStatus: topic.siteIntroStatus,
         })),
       },
     })

@@ -127,8 +127,10 @@ export function SiteWorkPanel({ videoId, video, onGenerated, onDirtyChange }: Si
           isGenerating={isGenerating || shouldAutoStart}
           error={error}
           hasTranscription={hasTranscription}
-          onGenerate={generate}
+          onGenerate={() => generate()}
           onRetry={handleRetry}
+          unreadableStored={!sitePackage && !!video.sitePackageStatus}
+          onRegenerate={() => setIsRegenerateOpen(true)}
           editor={{
             actionsContainer: actionsEl,
             isReviewing,
@@ -142,12 +144,12 @@ export function SiteWorkPanel({ videoId, video, onGenerated, onDirtyChange }: Si
         />
       </div>
 
-      {sitePackage && (
+      {(sitePackage || video.sitePackageStatus) && (
         <RegenerateDialog
           open={isRegenerateOpen}
           onOpenChange={setIsRegenerateOpen}
-          status={sitePackage.status}
-          onConfirm={generate}
+          status={sitePackage?.status ?? video.sitePackageStatus ?? 'draft'}
+          onConfirm={() => generate({ overwrite: true })}
         />
       )}
     </div>
@@ -161,6 +163,9 @@ interface SiteWorkBodyProps {
   error: string | null
   hasTranscription: boolean
   onGenerate: () => void
+  /** A lista aponta um texto gravado que a leitura não trouxe (ilegível). */
+  unreadableStored: boolean
+  onRegenerate: () => void
   onRetry: () => void
   editor: {
     actionsContainer: HTMLElement | null
@@ -181,6 +186,8 @@ function SiteWorkBody({
   error,
   hasTranscription,
   onGenerate,
+  unreadableStored,
+  onRegenerate,
   onRetry,
   editor,
 }: SiteWorkBodyProps) {
@@ -214,13 +221,26 @@ function SiteWorkBody({
     )
   }
 
+  if (!sitePackage && unreadableStored) {
+    // Há texto gravado, mas ilegível: nada gera sozinho por cima dele; regerar
+    // (com confirmação) sobrescreve.
+    return (
+      <div data-testid="site-work-unreadable" className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+        <p className="text-sm text-muted-foreground">O texto gravado deste episódio não pôde ser lido.</p>
+        <Button variant="outline" onClick={onRegenerate} disabled={!hasTranscription}>
+          Regerar
+        </Button>
+      </div>
+    )
+  }
+
   if (!sitePackage) {
     return (
       <div data-testid="site-work-empty" className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
         <p className="text-sm text-muted-foreground">Este episódio ainda não tem texto para o site.</p>
         {hasTranscription ? (
-          // Só quando a geração automática não se aplica (ex.: a lista aponta um
-          // texto gravado que não pôde ser lido): a geração fica à mão.
+          // Só quando a geração automática não se aplica (já gerado nesta sessão
+          // e a releitura ainda sem pacote): "só se não existir", à mão.
           <Button onClick={onGenerate}>Gerar</Button>
         ) : (
           <p data-testid="site-work-no-transcription" className="text-xs text-muted-foreground">

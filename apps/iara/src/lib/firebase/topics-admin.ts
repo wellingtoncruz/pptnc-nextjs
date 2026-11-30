@@ -65,6 +65,12 @@ export interface SiteTopic {
   name: string
   episodeCount: number
   siteIntro: SiteTopicIntro | null
+  /**
+   * Estado cru gravado em `siteIntro.status` (null = sem introdução). Pode vir
+   * preenchido com `siteIntro` null quando a introdução gravada é inválida: a
+   * tela não a trata como Nova (não gera por cima sozinha).
+   */
+  siteIntroStatus: SitePackageStatus | null
 }
 
 /** Tema com os títulos dos seus episódios (insumo da geração). */
@@ -176,6 +182,7 @@ export async function listSiteTopics(podcastId: string): Promise<SiteTopic[]> {
         name,
         episodeCount: topicEpisodes(episodes, name).length,
         siteIntro: parseSiteIntro(data.siteIntro, doc.id),
+        siteIntroStatus: readIntroStatus(data.siteIntro),
       }
     })
     .filter((topic) => topic.episodeCount > 0)
@@ -208,6 +215,7 @@ export async function getSiteTopicWithEpisodes(
     name,
     episodeCount: episodeTitles.length,
     siteIntro: parseSiteIntro(data?.siteIntro, snapshot.id),
+    siteIntroStatus: readIntroStatus(data?.siteIntro),
     episodeTitles,
   }
 }
@@ -219,11 +227,21 @@ export async function getSiteTopicWithEpisodes(
 export async function getSiteTopic(
   podcastId: string,
   topicId: string
-): Promise<{ id: string; name: string; siteIntro: SiteTopicIntro | null } | null> {
+): Promise<{
+  id: string
+  name: string
+  siteIntro: SiteTopicIntro | null
+  siteIntroStatus: SitePackageStatus | null
+} | null> {
   const snapshot = await topicsCollection(podcastId).doc(topicId).get()
   if (!snapshot.exists) return null
   const data = snapshot.data()
-  return { id: topicId, name: topicName(topicId, data), siteIntro: parseSiteIntro(data?.siteIntro, topicId) }
+  return {
+    id: topicId,
+    name: topicName(topicId, data),
+    siteIntro: parseSiteIntro(data?.siteIntro, topicId),
+    siteIntroStatus: readIntroStatus(data?.siteIntro),
+  }
 }
 
 /**
@@ -258,6 +276,46 @@ export async function saveGeneratedTopicIntro(
 
   log('INFO', 'Topic site intro generated and saved', { podcastId, topicId, previousStatus })
   return { previousStatus }
+}
+
+/**
+ * Grava o resultado de uma geração só quando o tema ainda não tem introdução,
+ * em qualquer estado (geração automática da aba Site, revisão de 30/11/2026):
+ * nunca sobrescreve. Checagem e gravação na mesma transação, como
+ * `saveGeneratedSitePackageIfAbsent`.
+ *
+ * @returns `saved: false` quando já havia introdução (nada é gravado).
+ * @throws SiteTopicIntroStateError `TOPIC_NOT_FOUND` se o tema não existe.
+ */
+export async function saveGeneratedTopicIntroIfAbsent(
+  podcastId: string,
+  topicId: string,
+  text: string
+): Promise<{ saved: boolean }> {
+  const validated = SiteTopicIntroTextSchema.parse(text)
+  const ref = topicsCollection(podcastId).doc(topicId)
+
+  const saved = await ref.firestore.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref)
+    if (!snapshot.exists) {
+      throw new SiteTopicIntroStateError('TOPIC_NOT_FOUND', 'Tema não encontrado')
+    }
+    const existing = snapshot.data()?.siteIntro
+    if (existing !== undefined && existing !== null) return false
+    tx.update(ref, {
+      'siteIntro.status': 'draft',
+      'siteIntro.text': validated,
+      'siteIntro.generatedAt': FieldValue.serverTimestamp(),
+    })
+    return true
+  })
+
+  log('INFO', saved ? 'Topic site intro generated and saved (was absent)' : 'Topic site intro not saved: already has one', {
+    podcastId,
+    topicId,
+    saved,
+  })
+  return { saved }
 }
 
 /**

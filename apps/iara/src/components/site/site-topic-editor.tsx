@@ -260,17 +260,25 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
     }
   }, [topic.id])
 
-  const generate = useCallback(async () => {
+  const generate = useCallback(async (options: { overwrite?: boolean } = {}) => {
+    // Sem introdução: "só se não existir" no servidor (nunca sobrescreve);
+    // com introdução (Regerar): sobrescreve.
+    const overwrite = options.overwrite ?? !!introRef.current
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     setNotify({ status: 'idle' })
 
     // No máximo uma geração por tema: se já houver uma rodando, segue ela. O
-    // job não leva o `signal` do componente; a releitura da lista vai junto,
-    // para o selo e o texto chegarem mesmo que o produtor troque de tema.
-    const promise = runSiteGeneration<TopicGenerationOutcome>(generationKey, async () => {
-      const result = await runAsyncJob<TopicGenerationResult | null>({ url: `${topicPath(topic.id)}/generate` })
+    // job não leva o `signal` do componente (só o do teto de 10 min do
+    // registro); a releitura da lista vai junto, para o selo e o texto chegarem
+    // mesmo que o produtor troque de tema.
+    const promise = runSiteGeneration<TopicGenerationOutcome>(generationKey, async (signal) => {
+      const result = await runAsyncJob<TopicGenerationResult | null>({
+        url: `${topicPath(topic.id)}/generate`,
+        ...(overwrite ? {} : { body: { onlyIfAbsent: true } }),
+        signal,
+      })
       let refreshError: unknown
       try {
         await onRefreshRef.current()
@@ -282,11 +290,47 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
     await follow(promise, controller)
   }, [topic.id, generationKey, follow])
 
+  /**
+   * Geração automática: relê o tema antes (a lista pode estar velha) e só gera
+   * se ele continuar sem introdução; com introdução gravada, relê a lista.
+   * A geração vai como "só se não existir" (o servidor também confere).
+   */
+  const autoStart = useCallback(async () => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    let stored: { siteIntro: SiteTopicIntroView | null; siteIntroStatus: string | null }
+    try {
+      const response = await fetch(topicPath(topic.id), { signal: controller.signal })
+      if (!response.ok) throw new Error(await readErrorMessage(response, 'Falha ao reler o tema'))
+      stored = ((await response.json()) as { data: typeof stored }).data
+    } catch (err) {
+      if (controller.signal.aborted) return
+      // "Tentar novamente" gera (só se não existir): o servidor protege.
+      setFailedAction('generate')
+      setError(err instanceof Error ? err.message : 'Erro desconhecido')
+      return
+    }
+    if (controller.signal.aborted) return
+    if (stored.siteIntro || stored.siteIntroStatus) {
+      await reload()
+      return
+    }
+    const running = getRunningSiteGeneration<TopicGenerationOutcome>(generationKey)
+    if (running) {
+      await follow(running, controller)
+    } else if (canAutoStartSiteGeneration(generationKey)) {
+      await generate()
+    }
+  }, [topic.id, generationKey, reload, follow, generate])
+
   // Ao abrir o tema (o editor é remontado a cada troca, `key`): acompanha a
   // geração em andamento; sem introdução, mostra o erro da última geração ou
   // gera automaticamente (decisão de 30/11/2026), uma vez por tema na sessão.
-  // O efeito duplo do StrictMode cai no "em andamento" na segunda passada.
+  // O efeito duplo do StrictMode: a releitura da primeira passada é cancelada
+  // e o registro impede uma segunda geração.
   const hasIntro = !!intro
+  const isUnreadable = !intro && !!topic.siteIntroStatus
   useEffect(() => {
     const running = getRunningSiteGeneration<TopicGenerationOutcome>(generationKey)
     if (running) {
@@ -296,7 +340,8 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
       void follow(running, controller)
       return
     }
-    if (hasIntro) return
+    // Introdução gravada mas ilegível: nada gera sozinho por cima dela.
+    if (hasIntro || isUnreadable) return
     const failure = getSiteGenerationFailure(generationKey)
     if (failure) {
       setFailedAction('generate')
@@ -304,7 +349,7 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
       return
     }
     if (canAutoStartSiteGeneration(generationKey)) {
-      void generate()
+      void autoStart()
     } else {
       // Já gerado nesta sessão, mas a lista ainda não traz a introdução: relê.
       void reload()
@@ -320,7 +365,7 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
       // A geração sobrescreve o texto gravado: passa pela confirmação.
       setIsRegenerateOpen(true)
     } else {
-      generate()
+      void generate()
     }
   }
 
@@ -397,7 +442,10 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
   // andamento (sem piscar o estado vazio).
   const showGenerating =
     isGenerating ||
-    (!intro && !error && (!!getRunningSiteGeneration(generationKey) || canAutoStartSiteGeneration(generationKey)))
+    (!intro &&
+      !isUnreadable &&
+      !error &&
+      (!!getRunningSiteGeneration(generationKey) || canAutoStartSiteGeneration(generationKey)))
 
   return (
     <div data-testid="site-topic-editor" className="flex h-full flex-col">
@@ -405,7 +453,7 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
       <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4 overflow-hidden">
         <h3 className="min-w-0 truncate text-base font-semibold">{topic.name}</h3>
         <div className="flex shrink-0 items-center gap-2">
-          <SitePackageBadge status={intro?.status} />
+          <SitePackageBadge status={intro?.status ?? topic.siteIntroStatus ?? undefined} />
           {intro && (
             <>
               <Button size="sm" variant="outline" onClick={() => setIsRegenerateOpen(true)} disabled={busy || isSaveBusy}>
@@ -436,12 +484,21 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
                   Tentar novamente
                 </Button>
               </>
+            ) : isUnreadable ? (
+              <>
+                <p data-testid="site-topic-unreadable" className="text-sm text-muted-foreground">
+                  A introdução gravada deste tema não pôde ser lida.
+                </p>
+                <Button variant="outline" onClick={() => setIsRegenerateOpen(true)}>
+                  Regerar
+                </Button>
+              </>
             ) : (
               <>
                 <p className="text-sm text-muted-foreground">Este tema ainda não tem introdução para o site.</p>
                 {/* Só quando a geração automática não se aplica (já gerado nesta
-                    sessão e a lista ainda sem a introdução). */}
-                <Button onClick={generate}>Gerar</Button>
+                    sessão e a lista ainda sem a introdução): "só se não existir". */}
+                <Button onClick={() => void generate()}>Gerar</Button>
               </>
             )}
           </div>
@@ -536,12 +593,12 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
         )}
       </div>
 
-      {intro && (
+      {(intro || topic.siteIntroStatus) && (
         <RegenerateDialog
           open={isRegenerateOpen}
           onOpenChange={setIsRegenerateOpen}
-          status={intro.status}
-          onConfirm={generate}
+          status={intro?.status ?? topic.siteIntroStatus ?? 'draft'}
+          onConfirm={() => void generate({ overwrite: true })}
           subject="topic"
         />
       )}

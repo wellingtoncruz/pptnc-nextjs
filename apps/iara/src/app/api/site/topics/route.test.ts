@@ -40,8 +40,11 @@ describe('GET /api/site/topics', () => {
           generatedAt: ts('2026-11-20T14:10:00Z'),
           reviewedAt: ts('2026-11-21T16:45:00Z'),
         },
+        siteIntroStatus: 'reviewed',
       },
-      { id: 'IA', name: 'IA', episodeCount: 101, siteIntro: null },
+      { id: 'IA', name: 'IA', episodeCount: 101, siteIntro: null, siteIntroStatus: null },
+      // Introdução gravada mas ilegível: o estado cru vai junto (não é Novo).
+      { id: 'Gestão', name: 'Gestão', episodeCount: 5, siteIntro: null, siteIntroStatus: 'draft' },
     ])
 
     const res = await GET()
@@ -60,8 +63,10 @@ describe('GET /api/site/topics', () => {
               generatedAt: '2026-11-20T14:10:00.000Z',
               reviewedAt: '2026-11-21T16:45:00.000Z',
             },
+            siteIntroStatus: 'reviewed',
           },
-          { id: 'IA', name: 'IA', episodeCount: 101, siteIntro: null },
+          { id: 'IA', name: 'IA', episodeCount: 101, siteIntro: null, siteIntroStatus: null },
+          { id: 'Gestão', name: 'Gestão', episodeCount: 5, siteIntro: null, siteIntroStatus: 'draft' },
         ],
       },
     })

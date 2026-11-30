@@ -12,12 +12,14 @@ vi.mock('@/lib/firebase/podcasts-admin', () => ({
 
 const mockGetSiteTopicWithEpisodes = vi.fn()
 const mockSaveGeneratedTopicIntro = vi.fn()
+const mockSaveGeneratedTopicIntroIfAbsent = vi.fn()
 vi.mock('@/lib/firebase/topics-admin', async () => {
   const actual = await vi.importActual<typeof import('@/lib/firebase/topics-admin')>('@/lib/firebase/topics-admin')
   return {
     SiteTopicIntroStateError: actual.SiteTopicIntroStateError,
     getSiteTopicWithEpisodes: (...args: unknown[]) => mockGetSiteTopicWithEpisodes(...args),
     saveGeneratedTopicIntro: (...args: unknown[]) => mockSaveGeneratedTopicIntro(...args),
+    saveGeneratedTopicIntroIfAbsent: (...args: unknown[]) => mockSaveGeneratedTopicIntroIfAbsent(...args),
   }
 })
 
@@ -55,8 +57,11 @@ function createContext(topicId = 'Inteligência Artificial') {
   return { params: Promise.resolve({ topicId }) }
 }
 
-function createRequest(query = '') {
-  return new Request(`http://localhost/api/site/topics/x/generate${query}`, { method: 'POST' })
+function createRequest(query = '', body?: unknown) {
+  return new Request(`http://localhost/api/site/topics/x/generate${query}`, {
+    method: 'POST',
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
 }
 
 const topic = {
@@ -64,6 +69,7 @@ const topic = {
   name: 'Inteligência Artificial',
   episodeCount: 2,
   siteIntro: null,
+  siteIntroStatus: null,
   episodeTitles: ['Agentes em produção', 'IA no dia a dia'],
 }
 
@@ -202,6 +208,41 @@ describe('POST /api/site/topics/[topicId]/generate', () => {
   it('returns 429 on rate limit', async () => {
     mockCallGenAI.mockRejectedValue(new LLMError('RATE_LIMIT', 'Limite', true))
     expect((await POST(createRequest(), createContext())).status).toBe(429)
+  })
+
+  describe('onlyIfAbsent (geração automática, revisão de 30/11/2026)', () => {
+    it.each([
+      ['introdução legível', { siteIntro: { status: 'draft', text: 'x' }, siteIntroStatus: 'draft' }],
+      ['introdução ilegível (só o estado cru)', { siteIntro: null, siteIntroStatus: 'reviewed' }],
+    ])('tema com %s: não chama o LLM e devolve alreadyExists', async (_label, intro) => {
+      mockGetSiteTopicWithEpisodes.mockResolvedValue({ ...topic, ...intro })
+      const res = await POST(createRequest('', { onlyIfAbsent: true }), createContext())
+      expect((await res.json()).data).toEqual({ alreadyExists: true })
+      expect(mockCallGenAI).not.toHaveBeenCalled()
+      expect(mockSaveGeneratedTopicIntro).not.toHaveBeenCalled()
+      expect(mockSaveGeneratedTopicIntroIfAbsent).not.toHaveBeenCalled()
+    })
+
+    it('async com introdução existente: job termina na hora com alreadyExists', async () => {
+      mockGetSiteTopicWithEpisodes.mockResolvedValue({ ...topic, siteIntroStatus: 'draft' })
+      expect((await POST(createRequest('?mode=async', { onlyIfAbsent: true }), createContext())).status).toBe(202)
+      await flush()
+      const complete = mockUpdateJob.mock.calls.find((c) => c[2].status === 'complete')
+      expect(complete![2].result).toEqual({ alreadyExists: true })
+    })
+
+    it('sem introdução: grava "só se não existir"; corrida devolve alreadyExists', async () => {
+      mockSaveGeneratedTopicIntroIfAbsent.mockResolvedValue({ saved: true })
+      const res = await POST(createRequest('', { onlyIfAbsent: true }), createContext())
+      expect((await res.json()).data).toEqual({ text: 'Parágrafo 1.\n\nParágrafo 2.' })
+      expect(mockSaveGeneratedTopicIntroIfAbsent).toHaveBeenCalledWith('pptnc', 'Inteligência Artificial', 'Parágrafo 1.\n\nParágrafo 2.')
+      expect(mockSaveGeneratedTopicIntro).not.toHaveBeenCalled()
+
+      mockSaveGeneratedTopicIntroIfAbsent.mockResolvedValue({ saved: false })
+      const again = await POST(createRequest('', { onlyIfAbsent: true }), createContext())
+      expect((await again.json()).data).toEqual({ alreadyExists: true })
+      expect(mockSaveGeneratedTopicIntro).not.toHaveBeenCalled()
+    })
   })
 
   describe('async mode', () => {

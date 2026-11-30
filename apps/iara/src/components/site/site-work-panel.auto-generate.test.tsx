@@ -16,7 +16,7 @@ vi.mock('@/lib/jobs/run-async-job', () => ({
 }))
 vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
 
-import { resetSiteGenerationRegistry } from '@/lib/site/site-generation-registry'
+import { resetSiteGenerationRegistry, SITE_GENERATION_TIMEOUT_MS } from '@/lib/site/site-generation-registry'
 import type { VideoSummary } from '@/types/video'
 
 import { SiteWorkPanel } from './site-work-panel'
@@ -86,7 +86,10 @@ describe('SiteWorkPanel — geração automática', () => {
 
     expect(await screen.findByText('Gerando o texto do site…')).toBeInTheDocument()
     await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(1))
-    expect(mockRunAsyncJob).toHaveBeenCalledWith({ url: '/api/videos/ep-1/site-package/generate' })
+    // Geração automática: "só se não existir" no servidor.
+    expect(mockRunAsyncJob).toHaveBeenCalledWith(
+      expect.objectContaining({ url: '/api/videos/ep-1/site-package/generate', body: { onlyIfAbsent: true } })
+    )
     expect(screen.queryByRole('button', { name: 'Gerar' })).not.toBeInTheDocument()
 
     stored['ep-1'] = pkg(1)
@@ -147,7 +150,9 @@ describe('SiteWorkPanel — geração automática', () => {
 
     rerender(<Panel id="ep-2" />)
     await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(2))
-    expect(mockRunAsyncJob).toHaveBeenLastCalledWith({ url: '/api/videos/ep-2/site-package/generate' })
+    expect(mockRunAsyncJob).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: '/api/videos/ep-2/site-package/generate' })
+    )
 
     rerender(<Panel id="ep-1" />)
     expect(await screen.findByText('Gerando o texto do site…')).toBeInTheDocument()
@@ -174,6 +179,74 @@ describe('SiteWorkPanel — geração automática', () => {
     })
 
     await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(1))
-    expect(mockRunAsyncJob).toHaveBeenCalledWith({ url: '/api/videos/ep-2/site-package/generate' })
+    expect(mockRunAsyncJob).toHaveBeenCalledWith(
+      expect.objectContaining({ url: '/api/videos/ep-2/site-package/generate' })
+    )
+  })
+
+  it('servidor responde que o pacote já existe: a tela mostra o pacote gravado, sem sobrescrever', async () => {
+    mockRunAsyncJob.mockImplementation(async () => {
+      // Outro caminho (ex.: o lote) gravou entre a leitura e a geração.
+      stored['ep-1'] = pkg(9)
+      return { alreadyExists: true }
+    })
+    render(<Panel id="ep-1" />)
+
+    expect(await screen.findByDisplayValue('Resumo 9')).toBeInTheDocument()
+    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('job travado: depois de 10 min encerra o acompanhamento, libera o episódio e mostra o erro; "Tentar novamente" gera', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let jobSignal: AbortSignal | undefined
+      mockRunAsyncJob.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => {
+        jobSignal = signal
+        return new Promise(() => {})
+      })
+      render(<Panel id="ep-1" />)
+      await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(1))
+      expect(screen.getByText('Gerando o texto do site…')).toBeInTheDocument()
+
+      await act(async () => {
+        vi.advanceTimersByTime(SITE_GENERATION_TIMEOUT_MS + 1)
+      })
+      expect(await screen.findByText(/10 minutos/)).toBeInTheDocument()
+      // O polling foi cancelado: nada fica rodando em segundo plano.
+      expect(jobSignal?.aborted).toBe(true)
+
+      stored['ep-1'] = pkg(1)
+      mockRunAsyncJob.mockResolvedValueOnce(null)
+      await act(async () => {
+        screen.getByRole('button', { name: 'Tentar novamente' }).click()
+      })
+      expect(await screen.findByDisplayValue('Resumo 1')).toBeInTheDocument()
+      expect(mockRunAsyncJob).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('Regerar volta a funcionar depois do teto (com pacote na tela) e sobrescreve', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      stored['ep-1'] = pkg(1)
+      mockRunAsyncJob.mockImplementationOnce(() => new Promise(() => {}))
+      render(<Panel id="ep-1" />)
+      expect(await screen.findByDisplayValue('Resumo 1')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Regerar' }))
+      await user.click(screen.getAllByRole('button', { name: 'Regerar' }).at(-1)!)
+      expect(mockRunAsyncJob.mock.calls[0][0]).not.toHaveProperty('body')
+
+      await act(async () => {
+        vi.advanceTimersByTime(SITE_GENERATION_TIMEOUT_MS + 1)
+      })
+      expect(await screen.findByText(/10 minutos/)).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'Regerar' })[0]).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

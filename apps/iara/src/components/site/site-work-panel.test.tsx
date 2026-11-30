@@ -103,13 +103,15 @@ describe('SiteWorkPanel', () => {
     expect(screen.getByTestId('site-work-no-transcription')).toHaveTextContent('Indisponível: este episódio ainda não tem transcrição.')
   })
 
-  it('lista aponta pacote gravado que não pôde ser lido: não gera sozinho; "Gerar" fica à mão', async () => {
+  it('lista aponta pacote gravado que não pôde ser lido: não gera sozinho; "Regerar" com confirmação sobrescreve', async () => {
     const user = userEvent.setup()
     render(<SiteWorkPanel videoId="ep-1" video={video({ sitePackageStatus: 'draft' })} />)
 
     expect(mockGenerate).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Gerar' }))
-    expect(mockGenerate).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('site-work-unreadable')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Regerar' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Regerar' }))
+    expect(mockGenerate).toHaveBeenCalledWith({ overwrite: true })
   })
 
   it('gerando: mostra o andamento', () => {

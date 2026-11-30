@@ -20,6 +20,13 @@
  *
  * `?mode=async` → 202 + jobId (padrão de jobs do Epic 27); sem o parâmetro,
  * responde de forma síncrona.
+ *
+ * Corpo `{ onlyIfAbsent: true }` (geração automática da tela e "Tentar
+ * novamente" de episódio sem texto, revisão de 30/11/2026): nunca sobrescreve.
+ * Se o episódio já tem pacote (em qualquer estado, mesmo ilegível), não chama o
+ * LLM e devolve `{ alreadyExists: true }` (a tela relê e mostra o pacote
+ * existente); a gravação é `if-absent`, na transação, para a corrida entre a
+ * checagem e o fim da geração. Sem o corpo (Regerar), sobrescreve.
  */
 
 import { NextResponse } from 'next/server'
@@ -56,6 +63,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
 
   const { videoId } = await context.params
   const isAsync = new URL(request.url).searchParams.get('mode') === 'async'
+  const body = await request.json().catch(() => null)
+  const onlyIfAbsent = !!body && typeof body === 'object' && (body as { onlyIfAbsent?: unknown }).onlyIfAbsent === true
 
   try {
     const [video, podcast] = await Promise.all([
@@ -71,6 +80,13 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
       return notFoundResponse('Podcast')
     }
 
+    // Geração automática com pacote já gravado: nada a gerar (sem LLM).
+    const existing = (video as unknown as Record<string, unknown>).sitePackage
+    if (onlyIfAbsent && existing !== undefined && existing !== null) {
+      log('INFO', 'Site package generation skipped: already has one', { videoId })
+      return alreadyExistsResponse(isAsync, videoId)
+    }
+
     const preparation = prepareSitePackageGeneration(video, podcast, { podcastId: PODCAST_ID })
     if (!preparation.ok) {
       return createErrorResponse(preparation.code, preparation.message, 400)
@@ -79,9 +95,15 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     // Trabalho LLM + validação + gravação (função única, story 33.7), compartilhado
     // entre sync e async. Lança em falha; nada é gravado se a saída for inválida.
     const runGeneration = async (): Promise<{
-      payload: SitePackageContent & { siteNotify?: NotifySiteResult }
+      payload: (SitePackageContent & { siteNotify?: NotifySiteResult }) | { alreadyExists: true }
       usage: { promptTokens: number; completionTokens: number; totalTokens: number }
     }> => {
+      if (onlyIfAbsent) {
+        const result = await preparation.generate({ save: 'if-absent' })
+        log('INFO', 'Site package generated via LLM (only if absent)', { videoId, saved: result.saved })
+        return { payload: result.saved ? result.content : { alreadyExists: true }, usage: result.usage }
+      }
+
       const result = await preparation.generate({ save: 'overwrite' })
       const { content, usage } = result
       const previousStatus = result.saved ? result.previousStatus : null
@@ -125,4 +147,17 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     })
     return createErrorResponse('INTERNAL_ERROR', 'Erro ao gerar o texto do site', 500)
   }
+}
+
+/**
+ * Resposta de "já existe" da geração automática, no mesmo formato do modo
+ * pedido: síncrono devolve direto; assíncrono cria um job que termina na hora
+ * (a tela segue o mesmo caminho de polling).
+ */
+async function alreadyExistsResponse(isAsync: boolean, videoId: string): Promise<NextResponse> {
+  const payload = { alreadyExists: true as const }
+  if (!isAsync) return NextResponse.json({ data: payload })
+  const jobId = await createJob(PODCAST_ID, { type: 'site-package', context: { videoId } })
+  void runJobInBackground(PODCAST_ID, jobId, async () => ({ result: payload }))
+  return NextResponse.json({ jobId, podcastId: PODCAST_ID, status: 'pending' }, { status: 202 })
 }

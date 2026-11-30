@@ -13,7 +13,7 @@ vi.mock('@/lib/jobs/run-async-job', () => ({
 vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
 
 import { SITE_TOPIC_INTRO_MAX_LENGTH } from '@/lib/schemas/site-package'
-import { resetSiteGenerationRegistry } from '@/lib/site/site-generation-registry'
+import { resetSiteGenerationRegistry, SITE_GENERATION_TIMEOUT_MS } from '@/lib/site/site-generation-registry'
 
 import { SITE_TOPIC_AUTOSAVE_DELAY_MS, SiteTopicEditor, validateTopicIntroText } from './site-topic-editor'
 
@@ -51,6 +51,12 @@ describe('SiteTopicEditor', () => {
     vi.clearAllMocks()
     resetSiteGenerationRegistry()
     global.fetch = fetchMock as unknown as typeof fetch
+    // Releitura do tema antes da geração automática: por padrão, continua sem introdução.
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      !init?.method || init.method === 'GET'
+        ? jsonResponse({ data: { siteIntro: null, siteIntroStatus: null } })
+        : jsonResponse({ data: {} })
+    )
   })
 
   afterEach(() => {
@@ -68,9 +74,14 @@ describe('SiteTopicEditor', () => {
     expect(screen.queryByRole('button', { name: 'Gerar' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Regerar' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Salvar revisão' })).not.toBeInTheDocument()
-    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
+    // Relê o tema antes de gerar; a geração vai como "só se não existir".
+    await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(1))
+    expect(fetchMock).toHaveBeenCalledWith('/api/site/topics/Intelig%C3%AAncia%20Artificial', expect.anything())
     expect(mockRunAsyncJob).toHaveBeenCalledWith(
-      expect.objectContaining({ url: '/api/site/topics/Intelig%C3%AAncia%20Artificial/generate' })
+      expect.objectContaining({
+        url: '/api/site/topics/Intelig%C3%AAncia%20Artificial/generate',
+        body: { onlyIfAbsent: true },
+      })
     )
 
     resolveJob({ text: 'Nova' })
@@ -112,7 +123,7 @@ describe('SiteTopicEditor', () => {
     mockRunAsyncJob.mockReturnValueOnce(new Promise((resolve) => { resolveJob = resolve }))
     const onRefresh = vi.fn().mockResolvedValue(undefined)
     const first = renderEditor({ onRefresh })
-    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(1))
 
     first.unmount()
     renderEditor({ onRefresh })
@@ -125,6 +136,60 @@ describe('SiteTopicEditor', () => {
     // A lista é relida uma vez (pelo job), mesmo com o editor remontado.
     await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
     expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('releitura antes de gerar acha introdução já gravada: não gera e relê a lista', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({ data: { siteIntro: draft, siteIntroStatus: 'draft' } })
+    )
+    const onRefresh = vi.fn().mockResolvedValue(undefined)
+    renderEditor({ onRefresh })
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
+    expect(mockRunAsyncJob).not.toHaveBeenCalled()
+  })
+
+  it('introdução gravada mas ilegível (estado cru sem siteIntro): não é Nova, não gera; "Regerar" sobrescreve com confirmação', async () => {
+    const user = userEvent.setup()
+    mockRunAsyncJob.mockResolvedValue({ text: 'Nova' })
+    renderEditor({ topic: { ...topic(), siteIntroStatus: 'reviewed' } })
+
+    expect(screen.getByTestId('site-package-badge')).toHaveTextContent('revisado')
+    expect(screen.getByTestId('site-topic-unreadable')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mockRunAsyncJob).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Regerar' }))
+    await user.click(screen.getAllByRole('button', { name: 'Regerar' }).at(-1)!)
+    await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(1))
+    expect(mockRunAsyncJob.mock.calls[0][0]).not.toHaveProperty('body')
+  })
+
+  it('job travado: depois de 10 min encerra o acompanhamento, libera o tema e mostra o erro com "Tentar novamente"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let jobSignal: AbortSignal | undefined
+      mockRunAsyncJob.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => {
+        jobSignal = signal
+        return new Promise(() => {})
+      })
+      renderEditor()
+      await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(1))
+
+      await act(async () => {
+        vi.advanceTimersByTime(SITE_GENERATION_TIMEOUT_MS + 1)
+      })
+      expect(await screen.findByTestId('site-topic-error')).toHaveTextContent('10 minutos')
+      expect(jobSignal?.aborted).toBe(true)
+
+      mockRunAsyncJob.mockResolvedValueOnce({ text: 'ok' })
+      await act(async () => {
+        screen.getByRole('button', { name: 'Tentar novamente' }).click()
+      })
+      await waitFor(() => expect(mockRunAsyncJob).toHaveBeenCalledTimes(2))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('job concluído mas a releitura falha: "Tentar novamente" só relê, sem gerar de novo', async () => {

@@ -19,6 +19,11 @@ export interface SiteTopicView {
   name: string
   episodeCount: number
   siteIntro: SiteTopicIntroView | null
+  /**
+   * Estado cru gravado (null/ausente = sem introdução). Com `siteIntro` null e
+   * estado preenchido, a introdução gravada é ilegível: não é Nova.
+   */
+  siteIntroStatus?: SitePackageStatus | null
 }
 
 interface UseSiteTopicsResult {

@@ -19,6 +19,11 @@
  * O job continua no servidor mesmo que o produtor troque de item; o polling da
  * promessa segue até o fim, para o resultado chegar ao registro.
  *
+ * Teto de acompanhamento (revisão de 30/11/2026): se o job não terminar em
+ * 10 minutos, o polling é cancelado (sem polling infinito em segundo plano), o
+ * item sai de `running` e fica `failed` com a mensagem do teto: a tela mostra o
+ * erro com "Tentar novamente" e o "Regerar" volta a funcionar.
+ *
  * Vive só na memória da aba (recarregar a página zera).
  */
 
@@ -28,6 +33,20 @@ type Entry =
   | { status: 'done' }
 
 const entries = new Map<string, Entry>()
+
+/** Teto do acompanhamento de uma geração. */
+export const SITE_GENERATION_TIMEOUT_MS = 10 * 60 * 1000
+
+export const SITE_GENERATION_TIMEOUT_MESSAGE =
+  'A geração passou de 10 minutos sem terminar e deixou de ser acompanhada. Use "Tentar novamente".'
+
+/** O acompanhamento passou do teto. Não é `AbortError`: a tela mostra o erro. */
+export class SiteGenerationTimeoutError extends Error {
+  constructor() {
+    super(SITE_GENERATION_TIMEOUT_MESSAGE)
+    this.name = 'SiteGenerationTimeoutError'
+  }
+}
 
 export function episodeGenerationKey(videoId: string): string {
   return `episode:${videoId}`
@@ -39,13 +58,29 @@ export function topicGenerationKey(topicId: string): string {
 
 /**
  * Inicia a geração do item ou, se já houver uma em andamento, devolve a
- * promessa dela (sem chamar `start`).
+ * promessa dela (sem chamar `start`). `start` recebe o `signal` que o teto
+ * cancela (passar ao polling).
  */
-export function runSiteGeneration<T>(key: string, start: () => Promise<T>): Promise<T> {
+export function runSiteGeneration<T>(
+  key: string,
+  start: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number = SITE_GENERATION_TIMEOUT_MS
+): Promise<T> {
   const current = entries.get(key)
   if (current?.status === 'running') return current.promise as Promise<T>
 
-  const promise = start()
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new SiteGenerationTimeoutError())
+    }, timeoutMs)
+  })
+  const work = start(controller.signal)
+  // Depois do teto, a rejeição do polling cancelado não tem mais quem a trate.
+  work.catch(() => undefined)
+  const promise = Promise.race([work, timeout]).finally(() => clearTimeout(timer))
   entries.set(key, { status: 'running', promise })
   promise.then(
     () => {

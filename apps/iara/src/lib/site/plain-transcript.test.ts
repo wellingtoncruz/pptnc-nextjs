@@ -54,6 +54,14 @@ describe('srtToPlainText', () => {
     expect(srtToPlainText(vtt)).toBe('Olá mundo')
   })
 
+  it('configurações do VTT: só as chaves conhecidas saem; texto com ":" fica', () => {
+    const vtt =
+      '00:00:01.000 --> 00:00:02.000 line:0 size:50% region:r1 vertical:rl Olá\n\n' +
+      '00:00:02.000 --> 00:00:03.000 https://exemplo.com.br\n\n' +
+      '00:00:03.000 --> 00:00:04.000 Obs:fim do trecho'
+    expect(srtToPlainText(vtt)).toBe('Olá https://exemplo.com.br Obs:fim do trecho')
+  })
+
   it('SRT só com cabeçalhos, vazio ou ausente vira string vazia', () => {
     expect(srtToPlainText('1\n00:00:00,000 --> 00:00:02,000\n\n')).toBe('')
     expect(srtToPlainText('')).toBe('')
@@ -69,6 +77,19 @@ describe('siteTranscriptText', () => {
       text: 'Texto do TXT',
       source: 'txt',
     })
+  })
+
+  it('TXT com cabeçalhos de cue vazados (SRT sem linha em branco): índices e tempos saem', () => {
+    expect(siteTranscriptText({ transcriptionTXT: 'Primeira fala 2 00:00:02,000 --> 00:00:04,000 Segunda fala' })).toEqual({
+      text: 'Primeira fala Segunda fala',
+      source: 'txt',
+    })
+  })
+
+  it('TXT só com cabeçalhos cai para o SRT', () => {
+    expect(
+      siteTranscriptText({ transcriptionTXT: '1 00:00:00,000 --> 00:00:02,000', transcriptionSRT: srt }).source
+    ).toBe('srt')
   })
 
   it('sem TXT (ou só espaços), deriva do SRT', () => {

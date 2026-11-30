@@ -84,6 +84,18 @@ describe('SiteTopicsPanel', () => {
     expect(screen.getByLabelText('Mostrar revisados')).toHaveAttribute('data-state', 'unchecked')
   })
 
+  it('introdução gravada mas ilegível: selo do estado cru, não "novo"; Revisado ilegível sai com a chave desligada', () => {
+    Object.assign(hookState, {
+      topics: [
+        { id: 'A', name: 'A', episodeCount: 3, siteIntro: null, siteIntroStatus: 'draft' },
+        { id: 'B', name: 'B', episodeCount: 2, siteIntro: null, siteIntroStatus: 'reviewed' },
+      ],
+    })
+    renderPanel()
+    expect(within(screen.getByRole('option', { name: 'A' })).getByTestId('site-package-badge')).toHaveTextContent('rascunho')
+    expect(screen.queryByRole('option', { name: 'B' })).not.toBeInTheDocument()
+  })
+
   it('com "Mostrar revisados" ligado, a lista traz os Revisados', () => {
     renderPanel({ showReviewed: true })
 

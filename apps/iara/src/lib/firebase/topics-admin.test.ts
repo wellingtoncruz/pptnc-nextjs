@@ -68,6 +68,7 @@ import {
   markTopicIntroReviewed,
   patchTopicIntroText,
   saveGeneratedTopicIntro,
+  saveGeneratedTopicIntroIfAbsent,
   SiteTopicIntroStateError,
 } from './topics-admin'
 
@@ -126,14 +127,14 @@ describe('listSiteTopics', () => {
     expect(topics[1].siteIntro).toBeNull()
   })
 
-  it('usa o id do documento quando não há nome, e ignora introdução inválida', async () => {
+  it('usa o id do documento quando não há nome; introdução inválida vira null, mas o estado cru vem em siteIntroStatus', async () => {
     mockTopicsGet.mockResolvedValue({
       docs: [topicDoc('IA', { siteIntro: { status: 'draft' } })],
     })
     mockVideosGet.mockResolvedValue({ docs: [videoDoc('Ep', ['IA'])] })
 
     const topics = await listSiteTopics('p1')
-    expect(topics).toEqual([{ id: 'IA', name: 'IA', episodeCount: 1, siteIntro: null }])
+    expect(topics).toEqual([{ id: 'IA', name: 'IA', episodeCount: 1, siteIntro: null, siteIntroStatus: 'draft' }])
   })
 })
 
@@ -176,6 +177,7 @@ describe('getSiteTopicWithEpisodes', () => {
       name: 'IA',
       episodeCount: 2,
       siteIntro: null,
+      siteIntroStatus: null,
       episodeTitles: ['Novo', 'Antigo'],
     })
   })
@@ -192,11 +194,38 @@ describe('getSiteTopic', () => {
 
   it('lê o nome e a introdução gravada, ou null', async () => {
     mockTopicDocGet.mockResolvedValue({ exists: true, data: () => ({ name: 'IA', siteIntro: intro }) })
-    await expect(getSiteTopic('p1', 'IA')).resolves.toEqual({ id: 'IA', name: 'IA', siteIntro: intro })
+    await expect(getSiteTopic('p1', 'IA')).resolves.toEqual({ id: 'IA', name: 'IA', siteIntro: intro, siteIntroStatus: intro.status })
     mockTopicDocGet.mockResolvedValue({ exists: true, data: () => ({}) })
-    await expect(getSiteTopic('p1', 'IA')).resolves.toEqual({ id: 'IA', name: 'IA', siteIntro: null })
+    await expect(getSiteTopic('p1', 'IA')).resolves.toEqual({ id: 'IA', name: 'IA', siteIntro: null, siteIntroStatus: null })
     mockTopicDocGet.mockResolvedValue({ exists: false, data: () => undefined })
     await expect(getSiteTopic('p1', 'IA')).resolves.toBeNull()
+  })
+})
+
+describe('saveGeneratedTopicIntroIfAbsent (geração automática)', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('sem introdução: grava como draft', async () => {
+    mockTopicDocGet.mockResolvedValue({ exists: true, data: () => ({ name: 'IA' }) })
+    await expect(saveGeneratedTopicIntroIfAbsent('p1', 'IA', ' Texto ')).resolves.toEqual({ saved: true })
+    expect(mockTxUpdate).toHaveBeenCalledWith({
+      'siteIntro.status': 'draft',
+      'siteIntro.text': 'Texto',
+      'siteIntro.generatedAt': 'MOCK_SERVER_TIMESTAMP',
+    })
+  })
+
+  it('com introdução (mesmo inválida): não sobrescreve', async () => {
+    mockTopicDocGet.mockResolvedValue({ exists: true, data: () => ({ name: 'IA', siteIntro: { status: 'reviewed' } }) })
+    await expect(saveGeneratedTopicIntroIfAbsent('p1', 'IA', 'Texto')).resolves.toEqual({ saved: false })
+    mockTopicDocGet.mockResolvedValue({ exists: true, data: () => ({ name: 'IA', siteIntro: { lixo: 1 } }) })
+    await expect(saveGeneratedTopicIntroIfAbsent('p1', 'IA', 'Texto')).resolves.toEqual({ saved: false })
+    expect(mockTxUpdate).not.toHaveBeenCalled()
+  })
+
+  it('tema inexistente: TOPIC_NOT_FOUND', async () => {
+    mockTopicDocGet.mockResolvedValue({ exists: false, data: () => undefined })
+    await expect(saveGeneratedTopicIntroIfAbsent('p1', 'X', 'Texto')).rejects.toBeInstanceOf(SiteTopicIntroStateError)
   })
 })
 

@@ -10,7 +10,8 @@
  * Regras:
  * - Fonte preferida: `transcriptionTXT`. Normalizada para texto corrido: as
  *   quebras de linha (inclusive CRLF e linhas em branco) viram espaço e os
- *   espaços repetidos colapsam num só.
+ *   espaços repetidos colapsam num só. Cabeçalhos de cue que tenham vazado
+ *   para o TXT (`2 00:00:02,000 --> 00:00:04,000`) também saem.
  * - TXT vazio (ou só espaços): o texto sai do `transcriptionSRT`, sem os
  *   índices e sem os carimbos de tempo. Os cabeçalhos são achados pelo padrão
  *   `[<índice>] <início> --> <fim>`, não pelas quebras de linha: aceita SRT
@@ -28,14 +29,21 @@ const TIME = String.raw`(?:\d{1,3}:)?\d{1,2}:\d{2}(?:[,.]\d{1,3})?`
 
 /**
  * Cabeçalho de cue: índice opcional, início `-->` fim e, opcionalmente, as
- * configurações de posição do VTT (`align:start position:0%`). O índice só
- * conta se estiver no começo do texto ou depois de um espaço, para não comer
- * o fim de um número do texto do cue anterior.
+ * configurações de posição do VTT (`align:start position:0%`) — só as chaves
+ * conhecidas do VTT, para não comer texto da fala como `https://…` ou `Obs:fim`.
+ * O índice só conta se estiver no começo do texto ou depois de um espaço, para
+ * não comer o fim de um número do texto do cue anterior.
  */
+const VTT_SETTING = String.raw`(?:align|position|line|size|region|vertical):\S+`
 const CUE_HEADER = new RegExp(
-  String.raw`(?<=^|\s)(?:\d+\s+)?${TIME}\s*-->\s*${TIME}(?:[^\S\n]+[a-zA-Z-]+:\S+)*`,
+  String.raw`(?<=^|\s)(?:\d+\s+)?${TIME}\s*-->\s*${TIME}(?:[^\S\n]+${VTT_SETTING})*`,
   'g'
 )
+
+/** Remove os cabeçalhos de cue (índice e tempos), deixando um espaço no lugar. */
+function stripCueHeaders(text: string): string {
+  return text.replace(CUE_HEADER, ' ')
+}
 
 /** Quebras de linha e espaços repetidos → um espaço; sem espaço nas pontas. */
 export function normalizePlainText(text: string | undefined | null): string {
@@ -49,8 +57,7 @@ export function srtToPlainText(srt: string | undefined | null): string {
   const withoutHeaders = srt
     .replace(/^﻿/, '')
     .replace(/^WEBVTT[^\n]*\n?/, '')
-    .replace(CUE_HEADER, ' ')
-  return normalizePlainText(withoutHeaders)
+  return normalizePlainText(stripCueHeaders(withoutHeaders))
 }
 
 export interface SiteTranscriptSource {
@@ -66,7 +73,10 @@ export function siteTranscriptText(video: SiteTranscriptSource): {
   text: string
   source: 'txt' | 'srt' | 'empty'
 } {
-  const fromTxt = normalizePlainText(video.transcriptionTXT)
+  // O TXT gerado de um SRT sem linha em branco entre cues traz índices e
+  // tempos no meio do texto: passa pela mesma remoção de cabeçalhos.
+  const fromTxt =
+    typeof video.transcriptionTXT === 'string' ? normalizePlainText(stripCueHeaders(video.transcriptionTXT)) : ''
   if (fromTxt !== '') return { text: fromTxt, source: 'txt' }
   const fromSrt = srtToPlainText(video.transcriptionSRT)
   if (fromSrt !== '') return { text: fromSrt, source: 'srt' }

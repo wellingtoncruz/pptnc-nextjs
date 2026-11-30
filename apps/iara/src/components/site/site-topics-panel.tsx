@@ -23,6 +23,14 @@ interface SiteTopicsPanelProps {
   onDirtyChange?: (dirty: boolean, flush?: () => Promise<void>) => void
 }
 
+/**
+ * Estado do tema na lista: o da introdução lida ou, se ela é ilegível, o
+ * estado cru gravado (introdução inválida não aparece como Nova).
+ */
+function topicStatus(topic: SiteTopicView) {
+  return topic.siteIntro?.status ?? topic.siteIntroStatus ?? undefined
+}
+
 function episodesLabel(count: number): string {
   return count === 1 ? '1 episódio' : `${count} episódios`
 }
@@ -47,7 +55,7 @@ export function SiteTopicsPanel({
   const { topics, isLoading, error, refresh, setTopicIntro } = useSiteTopics()
 
   const visibleTopics = useMemo(
-    () => (showReviewed ? topics : topics.filter((topic) => topic.siteIntro?.status !== 'reviewed')),
+    () => (showReviewed ? topics : topics.filter((topic) => topicStatus(topic) !== 'reviewed')),
     [topics, showReviewed]
   )
 
@@ -177,7 +185,7 @@ function TopicRow({
         <span className="truncate text-sm font-medium">{topic.name}</span>
         <span className="text-xs text-muted-foreground">{episodesLabel(topic.episodeCount)}</span>
       </div>
-      <SitePackageBadge status={topic.siteIntro?.status} />
+      <SitePackageBadge status={topicStatus(topic)} />
     </div>
   )
 }

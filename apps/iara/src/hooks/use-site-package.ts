@@ -53,8 +53,12 @@ interface UseSitePackageResult {
   error: string | null
   /** Qual ação falhou por último (`null` sem erro): define o que "Tentar novamente" faz. */
   failedAction: 'load' | 'generate' | null
-  /** Gera (ou regera) o pacote pelo pipeline assíncrono de jobs. */
-  generate: () => Promise<void>
+  /**
+   * Gera (ou regera) o pacote pelo pipeline assíncrono de jobs. Sem pacote na
+   * tela, pede "só se não existir" ao servidor (nunca sobrescreve); com pacote,
+   * sobrescreve (Regerar). `overwrite` força a escolha.
+   */
+  generate: (options?: { overwrite?: boolean }) => Promise<void>
   /** Repete a última ação que falhou (leitura ou geração). */
   retry: () => void
   /** Guarda edições de um Rascunho (PATCH). Lança em falha. */
@@ -103,6 +107,11 @@ export function useSitePackage(
   const [isReviewing, setIsReviewing] = useState(false)
   const [notify, setNotify] = useState<SiteNotifyState>({ status: 'idle' })
   const onGeneratedRef = useRef(options.onGenerated)
+  // Pacote na tela, para o `generate` decidir entre sobrescrever e "só se não existir".
+  const sitePackageRef = useRef<SitePackageView | null>(null)
+  useEffect(() => {
+    sitePackageRef.current = sitePackage
+  }, [sitePackage])
   useEffect(() => {
     onGeneratedRef.current = options.onGenerated
   }, [options.onGenerated])
@@ -218,8 +227,9 @@ export function useSitePackage(
     return () => { abortControllerRef.current?.abort() }
   }, [videoId, load])
 
-  const generate = useCallback(async () => {
+  const generate = useCallback(async (options: { overwrite?: boolean } = {}) => {
     if (!videoId) return
+    const overwrite = options.overwrite ?? sitePackageRef.current !== null
 
     abortControllerRef.current?.abort()
     const controller = new AbortController()
@@ -229,9 +239,13 @@ export function useSitePackage(
     // No máximo uma geração por episódio: se já houver uma rodando, segue ela.
     // O job não leva o `signal` do componente: trocar de episódio não o
     // interrompe, e quem voltar ao episódio encontra o andamento no registro.
-    const promise = runSiteGeneration(episodeGenerationKey(videoId), async () => {
+    const promise = runSiteGeneration(episodeGenerationKey(videoId), async (signal) => {
+      // Sem pacote: "só se não existir" no servidor; se já existir, o job
+      // devolve `alreadyExists` e a releitura abaixo mostra o pacote gravado.
       const result = await runAsyncJob<{ siteNotify?: NotifySiteResult } | null>({
         url: `/api/videos/${videoId}/site-package/generate`,
+        ...(overwrite ? {} : { body: { onlyIfAbsent: true } }),
+        signal,
       })
       // Atualiza o selo da lista mesmo que o produtor já esteja em outro episódio.
       onGeneratedRef.current?.()

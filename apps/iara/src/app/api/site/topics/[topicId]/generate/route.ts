@@ -13,6 +13,12 @@
  * gravar o Rascunho (o texto sai do site); o resultado vai em `siteNotify`.
  *
  * `?mode=async` → 202 + jobId; sem o parâmetro, responde de forma síncrona.
+ *
+ * Corpo `{ onlyIfAbsent: true }` (geração automática da tela, revisão de
+ * 30/11/2026): nunca sobrescreve. Se o tema já tem introdução (em qualquer
+ * estado, mesmo inválida), não chama o LLM e devolve `{ alreadyExists: true }`;
+ * a gravação também é "só se não existir", na transação
+ * (`saveGeneratedTopicIntroIfAbsent`). Sem o corpo (Regerar), sobrescreve.
  */
 
 import { NextResponse } from 'next/server'
@@ -31,6 +37,7 @@ import { getPodcastAdmin } from '@/lib/firebase/podcasts-admin'
 import {
   getSiteTopicWithEpisodes,
   saveGeneratedTopicIntro,
+  saveGeneratedTopicIntroIfAbsent,
   SiteTopicIntroStateError,
 } from '@/lib/firebase/topics-admin'
 import { runJobInBackground } from '@/lib/jobs/run-job-in-background'
@@ -68,6 +75,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
 
   const topicId = decodeTopicId((await context.params).topicId)
   const isAsync = new URL(request.url).searchParams.get('mode') === 'async'
+  const body = await request.json().catch(() => null)
+  const onlyIfAbsent = !!body && typeof body === 'object' && (body as { onlyIfAbsent?: unknown }).onlyIfAbsent === true
 
   try {
     const [topic, podcast] = await Promise.all([
@@ -81,6 +90,12 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
 
     if (!podcast) {
       return notFoundResponse('Podcast')
+    }
+
+    // Geração automática com introdução já gravada: nada a gerar (sem LLM).
+    if (onlyIfAbsent && (topic.siteIntro !== null || topic.siteIntroStatus !== null)) {
+      log('INFO', 'Topic intro generation skipped: already has one', { topicId })
+      return alreadyExistsResponse(isAsync, topicId)
     }
 
     if (topic.episodeTitles.length === 0) {
@@ -109,7 +124,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     // Trabalho LLM + validação + gravação, compartilhado entre sync e async.
     // Lança em falha; nada é gravado se a saída for inválida.
     const runGeneration = async (): Promise<{
-      payload: { text: string; siteNotify?: NotifySiteResult }
+      payload: { text: string; siteNotify?: NotifySiteResult } | { alreadyExists: true }
       usage: { promptTokens: number; completionTokens: number; totalTokens: number }
     }> => {
       const { data, usage } = await llmQueue.enqueue(() =>
@@ -141,6 +156,12 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
           )
         }
         throw error
+      }
+
+      if (onlyIfAbsent) {
+        const { saved } = await saveGeneratedTopicIntroIfAbsent(PODCAST_ID, topicId, text)
+        log('INFO', 'Topic intro generated via LLM (only if absent)', { topicId, saved })
+        return { payload: saved ? { text } : { alreadyExists: true }, usage }
       }
 
       const { previousStatus } = await saveGeneratedTopicIntro(PODCAST_ID, topicId, text)
@@ -188,4 +209,17 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     })
     return createErrorResponse('INTERNAL_ERROR', 'Erro ao gerar a introdução do tema', 500)
   }
+}
+
+/**
+ * Resposta de "já existe" da geração automática, no mesmo formato do modo
+ * pedido: síncrono devolve direto; assíncrono cria um job que termina na hora
+ * (a tela segue o mesmo caminho de polling).
+ */
+async function alreadyExistsResponse(isAsync: boolean, topicId: string): Promise<NextResponse> {
+  const payload = { alreadyExists: true as const }
+  if (!isAsync) return NextResponse.json({ data: payload })
+  const jobId = await createJob(PODCAST_ID, { type: 'site-topic-intro', context: { topicId } })
+  void runJobInBackground(PODCAST_ID, jobId, async () => ({ result: payload }))
+  return NextResponse.json({ jobId, podcastId: PODCAST_ID, status: 'pending' }, { status: 202 })
 }
