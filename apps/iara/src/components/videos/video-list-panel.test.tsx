@@ -582,6 +582,82 @@ describe('VideoListPanel', () => {
     })
   })
 
+  describe('variant site (Epic 33, story 33.4)', () => {
+    it('mostra o título Site e a chave "Mostrar revisados" desligada por padrão', () => {
+      render(<VideoListPanel videos={[createMockVideo()]} variant="site" />)
+
+      expect(screen.getByRole('heading', { name: 'Site' })).toBeInTheDocument()
+      expect(screen.getByLabelText('Mostrar revisados')).toHaveAttribute('data-state', 'unchecked')
+      expect(screen.queryByLabelText('Só novos')).not.toBeInTheDocument()
+    })
+
+    it('chama onShowReviewedChange ao ligar a chave', async () => {
+      const user = userEvent.setup()
+      const onShowReviewedChange = vi.fn()
+      render(<VideoListPanel videos={[createMockVideo()]} variant="site" onShowReviewedChange={onShowReviewedChange} />)
+
+      await user.click(screen.getByLabelText('Mostrar revisados'))
+
+      expect(onShowReviewedChange).toHaveBeenCalledWith(true)
+    })
+
+    it('oculta as abas de tipo', () => {
+      render(<VideoListPanel videos={[createMockVideo()]} variant="site" />)
+
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    })
+
+    it('story 33.10: mostra a alternância de seções recebida, só no variant site', () => {
+      const { rerender } = render(
+        <VideoListPanel videos={[createMockVideo()]} variant="site" sectionTabs={<div>Episódios | Temas</div>} />
+      )
+      expect(screen.getByText('Episódios | Temas')).toBeInTheDocument()
+
+      rerender(<VideoListPanel videos={[createMockVideo()]} variant="newsletter" sectionTabs={<div>Episódios | Temas</div>} />)
+      expect(screen.queryByText('Episódios | Temas')).not.toBeInTheDocument()
+    })
+
+    it('mostra o selo do pacote do site no lugar do selo do vídeo', () => {
+      const videos = [
+        createMockVideo({ id: 'v1', title: 'Novo', status: 'sent' }),
+        createMockVideo({ id: 'v2', title: 'Rascunho', status: 'sent', sitePackageStatus: 'draft' }),
+        createMockVideo({ id: 'v3', title: 'Revisado', status: 'sent', sitePackageStatus: 'reviewed' }),
+      ]
+      render(<VideoListPanel videos={videos} variant="site" />)
+
+      expect(screen.getAllByTestId('site-package-badge').map((b) => b.textContent)).toEqual(['novo', 'rascunho', 'revisado'])
+      expect(screen.queryByText('enviado')).not.toBeInTheDocument()
+    })
+
+    it('clique em episódio enviado só seleciona (sem diálogo de reabrir)', async () => {
+      const user = userEvent.setup()
+      const onVideoSelect = vi.fn()
+      render(
+        <VideoListPanel videos={[createMockVideo({ id: 'v1', status: 'sent' })]} onVideoSelect={onVideoSelect} variant="site" />
+      )
+
+      await user.click(screen.getByRole('option'))
+
+      expect(onVideoSelect).toHaveBeenCalledWith('v1')
+      expect(screen.queryByText('Deseja reabrir esse vídeo para edição dos metadados?')).not.toBeInTheDocument()
+    })
+
+    it('ArrowDown não pula episódio sem transcrição', async () => {
+      const user = userEvent.setup()
+      const onVideoSelect = vi.fn()
+      const videos = [
+        createMockVideo({ id: 'v1' }),
+        createMockVideo({ id: 'v2', transcriptionSRT: undefined, transcriptionTXT: undefined }),
+      ]
+      render(<VideoListPanel videos={videos} selectedVideoId="v1" onVideoSelect={onVideoSelect} variant="site" />)
+
+      screen.getByRole('listbox').focus()
+      await user.keyboard('{ArrowDown}')
+
+      expect(onVideoSelect).toHaveBeenCalledWith('v2')
+    })
+  })
+
   describe('variant newsletter (Story 16.4)', () => {
     it('oculta toggle "Só novos" quando variant=newsletter', () => {
       const videos = [createMockVideo()]

@@ -14,6 +14,13 @@ interface UseVideosOptions {
   typeFilter?: VideoTypeFilter
   /** Initial status filter. Defaults to 'new' for performance. */
   statusFilter?: VideoStatusFilter
+  /**
+   * Aba Site (Epic 33, story 33.4): só os pendentes do site (exclui os
+   * Revisados), filtrado no servidor antes da paginação. Controlado: o valor
+   * vem do chamador a cada render (a chave "Mostrar revisados" vive na URL);
+   * quando muda, a lista volta para a página 1.
+   */
+  sitePending?: boolean
 }
 
 interface UseVideosResult {
@@ -52,6 +59,14 @@ export function useVideos(options: UseVideosOptions = {}): UseVideosResult {
   const [typeFilter, setTypeFilter] = useState<VideoTypeFilter>(options.typeFilter ?? 'all')
   // Default to 'not_sent' - shows all videos except sent ones (most common use case)
   const [statusFilter, setStatusFilter] = useState<VideoStatusFilter>(options.statusFilter ?? 'not_sent')
+  const sitePending = options.sitePending === true
+
+  // Filtro do site mudou → volta para a página 1 (ajuste no render, sem fetch extra).
+  const [prevSitePending, setPrevSitePending] = useState(sitePending)
+  if (prevSitePending !== sitePending) {
+    setPrevSitePending(sitePending)
+    setPage(1)
+  }
 
   // AbortController ref for cancelling in-flight requests
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -83,6 +98,10 @@ export function useVideos(options: UseVideosOptions = {}): UseVideosResult {
 
       if (statusFilter !== 'all') {
         params.set('status', statusFilter)
+      }
+
+      if (sitePending) {
+        params.set('sitePending', 'true')
       }
 
       const response = await fetch(`/api/videos?${params}`, {
@@ -117,7 +136,7 @@ export function useVideos(options: UseVideosOptions = {}): UseVideosResult {
         setIsLoading(false)
       }
     }
-  }, [page, typeFilter, statusFilter])
+  }, [page, typeFilter, statusFilter, sitePending])
 
   // Fetch on mount and when page/filter changes
   useEffect(() => {

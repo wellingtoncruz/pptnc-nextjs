@@ -8,6 +8,7 @@
  * - limit: Videos per page (default: 20, max: 100)
  * - type: Filter by video type (episode, cut, reel)
  * - status: Filter by video status (new, draft, sent, not_sent)
+ * - sitePending: 'true' exclui os episódios com pacote do site Revisado (aba Site, Epic 33)
  *
  * Returns:
  * - Success: { data: VideoSummary[], pagination: { page, limit, totalCount, totalPages } }
@@ -58,12 +59,16 @@ export async function GET(request: NextRequest) {
     // Vídeo Avulso filter (Epic 25) — orthogonal to type.
     const standalone = searchParams.get('standalone') === 'true' ? true : undefined
 
+    // Aba Site (Epic 33, story 33.4): só os pendentes do site.
+    const sitePending = searchParams.get('sitePending') === 'true' ? true : undefined
+
     const result = await getVideosForDisplayAdmin(PODCAST_ID, {
       page,
       limit,
       videoType,
       status,
       standalone,
+      sitePending,
     })
 
     return NextResponse.json(result)

@@ -17,6 +17,7 @@ import { FieldValue } from 'firebase-admin/firestore'
 import type { DocumentData, Query } from 'firebase-admin/firestore'
 import { ZodError } from 'zod'
 
+import { SitePackageStatusSchema } from '@/lib/schemas/site-package'
 import { VideoSchema, VideoCreateSchema, VideoUpdateSchema, VideoSummarySchema } from '@/lib/schemas/video'
 import { log } from '@/lib/logger'
 import { needsIaraFields } from '@/lib/video-utils'
@@ -94,6 +95,13 @@ export interface GetVideosForDisplayOptions {
    * (avoids a composite index on (standalone, status); the standalone set is small).
    */
   standalone?: boolean
+  /**
+   * Aba Site (Epic 33, story 33.4): só os pendentes do site, ou seja, exclui
+   * os episódios com pacote Revisado (`sitePackage.status === 'reviewed'`).
+   * Aplicado em memória, antes da paginação: a contagem de páginas conta só
+   * os que ficam.
+   */
+  sitePending?: boolean
 }
 
 /**
@@ -207,7 +215,7 @@ export async function getVideosForDisplayAdmin(
   podcastId: string,
   options: GetVideosForDisplayOptions = {}
 ): Promise<PaginatedVideosResult> {
-  const { page = 1, limit = 20, videoType, status, standalone } = options
+  const { page = 1, limit = 20, videoType, status, standalone, sitePending } = options
   const db = getAdminDb()
   const videosRef = db.collection('podcasts').doc(podcastId).collection('videos')
 
@@ -244,7 +252,9 @@ export async function getVideosForDisplayAdmin(
     // vídeos com transcrição, thumbnail base64 e embedding derrubavam o
     // contêiner de 1 GiB quando a lista vinha sem filtro). 1ª leitura: só os
     // campos que filtram e ordenam; os documentos inteiros, só da página.
-    const snapshot = await query.select('publishedAt', 'effectivePublishedAt', 'videoType', 'status').get()
+    const lightFields = ['publishedAt', 'effectivePublishedAt', 'videoType', 'status']
+    if (sitePending) lightFields.push('sitePackage.status')
+    const snapshot = await query.select(...lightFields).get()
 
     if (snapshot.empty) {
       log('INFO', 'No videos found for display (admin)', { podcastId, videoType })
@@ -279,6 +289,11 @@ export async function getVideosForDisplayAdmin(
         if (excluded) {
           continue
         }
+      }
+
+      // Aba Site: Revisado sai da fila (antes da paginação).
+      if (sitePending && light.sitePackage?.status === 'reviewed') {
+        continue
       }
 
       candidates.push({ id: docSnap.id, publishedAt: videoSortDate(light) })
@@ -338,6 +353,9 @@ export async function getVideosForDisplayAdmin(
         }
       }
 
+      // Estado do pacote do site: só valor válido; qualquer outro vira Novo (undefined).
+      const sitePackageStatus = SitePackageStatusSchema.safeParse(rawData.sitePackage?.status)
+
       // Create summary with default values for missing fields
       return {
         id: docSnap.id,
@@ -371,6 +389,8 @@ export async function getVideosForDisplayAdmin(
         updatedAt: rawData.updatedAt,
         // Thumbnail stored in Firebase Storage (works for draft/private videos)
         storageThumbnailUrl: rawData.storageThumbnailUrl,
+        // Estado do pacote do site (Epic 33, story 33.4); ausente = Novo.
+        sitePackageStatus: sitePackageStatus.success ? sitePackageStatus.data : undefined,
       }
     })
 

@@ -16,6 +16,7 @@ interface PodcastFeatures {
   socialMedia?: boolean
   adwords?: boolean
   newsletter?: boolean
+  site?: boolean
   socialPublish?: boolean
   llmDebugMode?: boolean
 }

@@ -13,6 +13,7 @@ import type {
   CutPromptsSchema,
   ReelPromptsSchema,
   NewsPromptsSchema,
+  SitePromptsSchema,
   PersonaSchema,
   PersonasSchema,
   VideoTypesConfigSchema,
@@ -80,6 +81,11 @@ export type ReelPrompts = z.infer<typeof ReelPromptsSchema>
  * News-specific prompts (social copy generation).
  */
 export type NewsPrompts = z.infer<typeof NewsPromptsSchema>
+
+/**
+ * Site-specific prompts (Epic 33).
+ */
+export type SitePrompts = z.infer<typeof SitePromptsSchema>
 
 /**
  * LLM persona configuration.

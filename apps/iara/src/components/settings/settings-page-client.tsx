@@ -256,6 +256,34 @@ export function SettingsPageClient({ podcast, socialNetworks }: SettingsPageClie
     [] // No dependencies - uses refs instead
   )
 
+  const handleSaveSitePrompt = useCallback(
+    async (fieldName: string, value: PromptField) => {
+      const currentPrompts = promptsRef.current
+      const currentSite = currentPrompts.site ?? {}
+      const updatedPrompts = {
+        ...currentPrompts,
+        site: { ...currentSite, [fieldName]: value },
+      }
+      promptsRef.current = updatedPrompts
+
+      const response = await fetch('/api/podcast', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompts: updatedPrompts,
+        }),
+      })
+
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}))
+        const message = error?.error?.message || 'Erro ao salvar prompt do site'
+        log('ERROR', 'Failed to save site prompt field', { fieldName, error: message })
+        throw new Error(message)
+      }
+    },
+    [] // No dependencies - uses refs instead
+  )
+
   const handleSavePersona = useCallback(
     async (personaKey: PersonaKey, value: Persona) => {
       // Update ref immediately to capture this change for subsequent saves
@@ -361,6 +389,7 @@ export function SettingsPageClient({ podcast, socialNetworks }: SettingsPageClie
             socialMedia: podcast.features?.socialMedia ?? false,
             adwords: podcast.features?.adwords ?? false,
             newsletter: podcast.features?.newsletter ?? false,
+            site: podcast.features?.site ?? false,
             llmDebugMode: podcast.features?.llmDebugMode ?? false,
             socialPublish: podcast.features?.socialPublish ?? false,
             thumbnailGeneration: podcast.features?.thumbnailGeneration ?? false,
@@ -477,37 +506,54 @@ export function SettingsPageClient({ podcast, socialNetworks }: SettingsPageClie
         </AccordionContent>
       </AccordionItem>
 
-      {/* Resource Prompts (News) - separate panel at same level */}
-      {(podcast.features?.news ?? true) && (
-        <AccordionItem value={SECTION_IDS.PROMPTS_RESOURCES} className="border rounded-lg">
-          <AccordionTrigger className="px-6 py-4 hover:no-underline">
-            <div className="flex items-start gap-3">
-              <Newspaper className="h-5 w-5 mt-0.5 shrink-0 text-muted-foreground" />
-              <div className="text-left">
-                <div className="text-lg font-semibold">Prompts por Recurso</div>
-                <div className="text-sm font-normal text-muted-foreground">Prompts de recursos como Notícias</div>
+      {/* Resource Prompts (News, Site) - separate panel at same level */}
+      <AccordionItem value={SECTION_IDS.PROMPTS_RESOURCES} className="border rounded-lg">
+        <AccordionTrigger className="px-6 py-4 hover:no-underline">
+          <div className="flex items-start gap-3">
+            <Newspaper className="h-5 w-5 mt-0.5 shrink-0 text-muted-foreground" />
+            <div className="text-left">
+              <div className="text-lg font-semibold">Prompts por Recurso</div>
+              <div className="text-sm font-normal text-muted-foreground">Prompts de recursos como Notícias e Site</div>
+            </div>
+          </div>
+        </AccordionTrigger>
+        <AccordionContent forceOverflow className="px-6 pb-6">
+          <div className="space-y-6">
+            {(podcast.features?.news ?? true) && (
+              <div className="space-y-4">
+                <div className="text-sm font-medium text-muted-foreground">Notícias</div>
+                <PromptFieldEditor
+                  fieldKey="news-news_social"
+                  label="Redação Rede Social"
+                  initialValue={podcast.prompts.news?.news_social ?? DEFAULT_PROMPT_FIELD}
+                  onSave={(value) => handleSaveNewsPrompt('news_social', value)}
+                />
+                <PromptFieldEditor
+                  fieldKey="news-news_image"
+                  label="Imagem"
+                  initialValue={podcast.prompts.news?.news_image ?? DEFAULT_PROMPT_FIELD}
+                  onSave={(value) => handleSaveNewsPrompt('news_image', value)}
+                />
               </div>
-            </div>
-          </AccordionTrigger>
-          <AccordionContent forceOverflow className="px-6 pb-6">
+            )}
             <div className="space-y-4">
-              <div className="text-sm font-medium text-muted-foreground">Notícias</div>
+              <div className="text-sm font-medium text-muted-foreground">Site</div>
               <PromptFieldEditor
-                fieldKey="news-news_social"
-                label="Redação Rede Social"
-                initialValue={podcast.prompts.news?.news_social ?? DEFAULT_PROMPT_FIELD}
-                onSave={(value) => handleSaveNewsPrompt('news_social', value)}
+                fieldKey="site-site_package"
+                label="Texto do episódio"
+                initialValue={podcast.prompts.site?.site_package ?? DEFAULT_PROMPT_FIELD}
+                onSave={(value) => handleSaveSitePrompt('site_package', value)}
               />
               <PromptFieldEditor
-                fieldKey="news-news_image"
-                label="Imagem"
-                initialValue={podcast.prompts.news?.news_image ?? DEFAULT_PROMPT_FIELD}
-                onSave={(value) => handleSaveNewsPrompt('news_image', value)}
+                fieldKey="site-site_topic_intro"
+                label="Introdução do tema"
+                initialValue={podcast.prompts.site?.site_topic_intro ?? DEFAULT_PROMPT_FIELD}
+                onSave={(value) => handleSaveSitePrompt('site_topic_intro', value)}
               />
             </div>
-          </AccordionContent>
-        </AccordionItem>
-      )}
+          </div>
+        </AccordionContent>
+      </AccordionItem>
 
       {/* Sync Settings */}
       <AccordionItem value={SECTION_IDS.SYNC} className="border rounded-lg">

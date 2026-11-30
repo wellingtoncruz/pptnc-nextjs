@@ -425,6 +425,51 @@ describe('Sidebar', () => {
     expect(newsletterLink).toHaveAttribute('href', '/videos?view=newsletter')
   })
 
+  // Epic 33 / Story 33.4 — aba Site
+  describe('item Site', () => {
+    it('oculta Site quando features.site não está ligado', async () => {
+      render(<Sidebar features={{ newsletter: true }} />)
+
+      await waitFor(() => {
+        expect(screen.getByText('IAra')).toBeInTheDocument()
+      })
+
+      expect(screen.queryByText('Site')).not.toBeInTheDocument()
+    })
+
+    it('exibe Site depois de Newsletter e antes de Agendamentos, com o link da view', async () => {
+      render(<Sidebar features={{ newsletter: true, site: true, socialPublish: true }} />)
+
+      await waitFor(() => {
+        expect(screen.getByText('Site')).toBeInTheDocument()
+      })
+
+      const labels = screen.getAllByRole('link').map((a) => a.textContent)
+      const newsletterIndex = labels.indexOf('Newsletter')
+      const siteIndex = labels.indexOf('Site')
+      const scheduledIndex = labels.indexOf('Agendamentos')
+      expect(siteIndex).toBe(newsletterIndex + 1)
+      expect(scheduledIndex).toBe(siteIndex + 1)
+      expect(screen.getByText('Site').closest('a')).toHaveAttribute('href', '/videos?view=site')
+    })
+
+    it('destaca Site, e não Vídeos, quando view=site', async () => {
+      const { useSearchParams } = await import('next/navigation')
+      vi.mocked(useSearchParams).mockReturnValue({
+        get: vi.fn((key: string) => (key === 'view' ? 'site' : null)),
+      } as unknown as ReturnType<typeof useSearchParams>)
+
+      render(<Sidebar features={{ site: true }} />)
+
+      await waitFor(() => {
+        expect(screen.getByText('Site')).toBeInTheDocument()
+      })
+
+      expect(screen.getByText('Site').closest('a')).toHaveClass('bg-accent')
+      expect(screen.getByText('Vídeos').closest('a')).not.toHaveClass('bg-accent')
+    })
+  })
+
   it('exibe Depuração quando features.llmDebugMode=true', async () => {
     render(<Sidebar features={{ llmDebugMode: true }} />)
 

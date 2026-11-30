@@ -262,6 +262,27 @@ describe('VideoSchema (flat structure)', () => {
     expect(result.videoType).toBe('episode')
   })
 
+  it('33.31: aceita scheduledPublishAt gravado pelo site', () => {
+    const agendamento = createMockTimestamp()
+    const result = VideoSchema.parse({ ...validVideo, scheduledPublishAt: agendamento })
+    expect(result.scheduledPublishAt).toBe(agendamento)
+  })
+
+  it('33.25: aceita slug gravado; ausente fica undefined', () => {
+    expect(VideoSchema.parse({ ...validVideo, slug: 'test-video' }).slug).toBe('test-video')
+    expect(VideoSchema.parse(validVideo).slug).toBeUndefined()
+  })
+
+  it('33.25: slug com tipo inválido vira undefined sem quebrar a leitura', () => {
+    expect(VideoSchema.parse({ ...validVideo, slug: 42 }).slug).toBeUndefined()
+    expect(VideoSchema.parse({ ...validVideo, slug: { a: 1 } }).id).toBe('dQw4w9WgXcQ')
+  })
+
+  it('33.31: scheduledPublishAt ausente ou ilegível não quebra a leitura', () => {
+    expect(VideoSchema.parse(validVideo).scheduledPublishAt).toBeUndefined()
+    expect(VideoSchema.parse({ ...validVideo, scheduledPublishAt: 'x' }).scheduledPublishAt).toBeUndefined()
+  })
+
   it('accepts video with IAra AI-generated fields', () => {
     const videoWithAIFields = {
       ...validVideo,

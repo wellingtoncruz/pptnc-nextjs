@@ -428,4 +428,40 @@ describe('VideoListItem', () => {
       expect(onSelect).toHaveBeenCalledWith(video.id)
     })
   })
+
+  // Epic 33, story 33.4 — aba Site
+  describe('statusBadge="site"', () => {
+    it('mostra o selo do pacote (Novo quando ausente) no lugar do status do vídeo', () => {
+      render(<VideoListItem video={createMockVideo({ status: 'draft' })} isSelected={false} onSelect={vi.fn()} statusBadge="site" />)
+
+      expect(screen.getByTestId('site-package-badge')).toHaveTextContent('novo')
+      expect(screen.queryByText('rascunho')).not.toBeInTheDocument()
+    })
+
+    it('usa as cores dos selos de vídeo: Rascunho amarelo, Revisado verde como enviado', () => {
+      const { rerender } = render(
+        <VideoListItem video={createMockVideo({ sitePackageStatus: 'draft' })} isSelected={false} onSelect={vi.fn()} statusBadge="site" />
+      )
+      expect(screen.getByTestId('site-package-badge')).toHaveTextContent('rascunho')
+      expect(screen.getByTestId('site-package-badge')).toHaveClass('text-yellow-400')
+
+      rerender(
+        <VideoListItem video={createMockVideo({ sitePackageStatus: 'reviewed' })} isSelected={false} onSelect={vi.fn()} statusBadge="site" />
+      )
+      expect(screen.getByTestId('site-package-badge')).toHaveTextContent('revisado')
+      expect(screen.getByTestId('site-package-badge')).toHaveClass('text-green-400')
+    })
+
+    it('sentAppearance="none" não esmaece o vídeo enviado nem o não enviado', () => {
+      const { rerender } = render(
+        <VideoListItem video={createMockVideo({ status: 'sent' })} isSelected={false} onSelect={vi.fn()} sentAppearance="none" statusBadge="site" />
+      )
+      expect(screen.getByRole('option')).not.toHaveClass('opacity-60')
+
+      rerender(
+        <VideoListItem video={createMockVideo({ status: 'new' })} isSelected={false} onSelect={vi.fn()} sentAppearance="none" statusBadge="site" />
+      )
+      expect(screen.getByRole('option')).not.toHaveClass('opacity-60')
+    })
+  })
 })

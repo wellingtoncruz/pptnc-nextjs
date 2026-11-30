@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useEffect, useState } from 'react'
+import { useCallback, useRef, useEffect, useState, type ReactNode } from 'react'
 import { RefreshCw, Inbox, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -36,8 +36,13 @@ interface VideoListPanelProps {
   onVideoReopened?: () => void
   // Exclude specific video types from type filter tabs
   excludeTypes?: VideoTypeFilter[]
-  // Variant: 'editorial' (default) = Videos tab, 'social' = Social tab, 'adwords' = AdWords tab, 'newsletter' = Newsletter tab
-  variant?: 'editorial' | 'social' | 'adwords' | 'newsletter'
+  // Variant: 'editorial' (default) = Videos tab, 'social' = Social tab, 'adwords' = AdWords tab, 'newsletter' = Newsletter tab, 'site' = Site tab (Epic 33)
+  variant?: 'editorial' | 'social' | 'adwords' | 'newsletter' | 'site'
+  // Aba Site (Epic 33, story 33.4): chave "Mostrar revisados" (desligada por padrão)
+  showReviewed?: boolean
+  onShowReviewedChange?: (show: boolean) => void
+  // Aba Site (story 33.10): alternância "Episódios | Temas", abaixo do cabeçalho
+  sectionTabs?: ReactNode
   // Keyboard shortcut: Enter moves focus to detail panel
   onEnterDetail?: () => void
 }
@@ -89,11 +94,22 @@ export function VideoListPanel({
   excludeTypes,
   variant = 'editorial',
   onEnterDetail,
+  showReviewed = false,
+  onShowReviewedChange,
+  sectionTabs,
 }: VideoListPanelProps) {
   const isSocial = variant === 'social'
   const isAdwords = variant === 'adwords'
   const isNewsletter = variant === 'newsletter'
-  const sentAppearance = (isSocial || isAdwords || isNewsletter) ? 'highlighted' : 'dimmed'
+  const isSite = variant === 'site'
+  // Variantes que não reabrem vídeo enviado: o clique só seleciona.
+  const selectOnly = isSocial || isAdwords || isNewsletter || isSite
+  const sentAppearance = isSite ? 'none' : (isSocial || isAdwords || isNewsletter) ? 'highlighted' : 'dimmed'
+  // Aba Site: todo episódio é navegável (o sem transcrição mostra o motivo na área de trabalho).
+  const isNavigationDisabled = useCallback(
+    (video: VideoSummary) => !isSite && isVideoDisabled(video),
+    [isSite]
+  )
 
   // Derive "only new" from statusFilter (not_sent means all except sent)
   const onlyNewVideos = statusFilter === 'not_sent'
@@ -126,7 +142,7 @@ export function VideoListPanel({
       const findNextNavigable = (startIndex: number, direction: 1 | -1): number => {
         let index = startIndex + direction
         while (index >= 0 && index < videos.length) {
-          if (!isVideoDisabled(videos[index])) {
+          if (!isNavigationDisabled(videos[index])) {
             return index
           }
           index += direction
@@ -136,7 +152,7 @@ export function VideoListPanel({
 
       // Navigate to video: select if normal, open reopen dialog if sent (editorial only)
       const navigateToVideo = (video: VideoSummary) => {
-        if (video.status === 'sent' && !isSocial && !isAdwords && !isNewsletter) {
+        if (video.status === 'sent' && !selectOnly) {
           handleReopenRequest(video.id)
         } else {
           onVideoSelect(video.id)
@@ -159,7 +175,7 @@ export function VideoListPanel({
 
         if (currentIndex === -1) {
           // Find first non-disabled video
-          const firstNavigable = videos.findIndex((v) => !isVideoDisabled(v))
+          const firstNavigable = videos.findIndex((v) => !isNavigationDisabled(v))
           if (firstNavigable !== -1) {
             navigateToVideo(videos[firstNavigable])
           }
@@ -183,7 +199,7 @@ export function VideoListPanel({
         }
       }
     },
-    [videos, selectedVideoId, onVideoSelect, handleReopenRequest, isSocial, isAdwords, isNewsletter, onEnterDetail]
+    [videos, selectedVideoId, onVideoSelect, handleReopenRequest, selectOnly, isNavigationDisabled, onEnterDetail]
   )
 
   // Auto-scroll to selected item
@@ -204,10 +220,27 @@ export function VideoListPanel({
     <div data-testid="video-list-panel" className="flex h-full w-full flex-col overflow-hidden bg-background">
       {/* Header */}
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4 overflow-hidden">
-        <h2 className="min-w-0 truncate text-lg font-semibold">Vídeos</h2>
+        <h2 className="min-w-0 truncate text-lg font-semibold">{isSite ? 'Site' : 'Vídeos'}</h2>
         <div className="flex shrink-0 items-center gap-3">
-          {/* Only new videos switch — hidden in social and adwords variants */}
-          {!isSocial && !isAdwords && !isNewsletter && (
+          {/* Aba Site: chave "Mostrar revisados" (decisão 3 do wireframe, 28/11) */}
+          {isSite && (
+            <div className="flex items-center gap-2">
+              <Switch
+                id="show-reviewed"
+                checked={showReviewed}
+                onCheckedChange={(checked) => onShowReviewedChange?.(checked)}
+                size="sm"
+              />
+              <Label
+                htmlFor="show-reviewed"
+                className="cursor-pointer text-xs text-muted-foreground whitespace-nowrap"
+              >
+                Mostrar revisados
+              </Label>
+            </div>
+          )}
+          {/* Only new videos switch — hidden in social, adwords, newsletter and site variants */}
+          {!selectOnly && (
             <div className="flex items-center gap-2">
               <Switch
                 id="only-new-videos"
@@ -238,8 +271,10 @@ export function VideoListPanel({
         </div>
       </div>
 
-      {/* Tabs for filtering by type — hidden in adwords variant */}
-      {!isAdwords && !isNewsletter && (
+      {isSite && sectionTabs}
+
+      {/* Tabs for filtering by type — hidden in adwords, newsletter and site variants */}
+      {!isAdwords && !isNewsletter && !isSite && (
         <div className="shrink-0 overflow-hidden border-b border-border px-2 py-2">
           <Tabs
             value={typeFilter}
@@ -285,8 +320,9 @@ export function VideoListPanel({
                 video={video}
                 isSelected={selectedVideoId === video.id}
                 onSelect={onVideoSelect ?? (() => {})}
-                onReopenRequest={(isSocial || isAdwords || isNewsletter) ? undefined : handleReopenRequest}
+                onReopenRequest={selectOnly ? undefined : handleReopenRequest}
                 sentAppearance={sentAppearance}
+                statusBadge={isSite ? 'site' : 'video'}
               />
             ))}
           </div>
@@ -321,7 +357,7 @@ export function VideoListPanel({
       )}
     </div>
 
-    {!isSocial && !isAdwords && !isNewsletter && (
+    {!selectOnly && (
       <ReopenVideoDialog
         videoId={reopenVideoId}
         open={isReopenDialogOpen}

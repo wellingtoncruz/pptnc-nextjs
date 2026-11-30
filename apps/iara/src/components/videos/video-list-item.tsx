@@ -3,6 +3,7 @@
 import { Check } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
+import { SitePackageBadge } from '@/components/site/site-package-badge'
 import { VideoThumbnail } from '@/components/ui/video-thumbnail'
 import { useLLMProcessing } from '@/contexts'
 import { cn } from '@/lib/utils'
@@ -15,7 +16,13 @@ interface VideoListItemProps {
   isSelected: boolean
   onSelect: (videoId: string) => void
   onReopenRequest?: (videoId: string) => void
-  sentAppearance?: 'dimmed' | 'highlighted'
+  /** 'none' (aba Site): o status do vídeo não altera a aparência da linha. */
+  sentAppearance?: 'dimmed' | 'highlighted' | 'none'
+  /**
+   * 'site' (aba Site, Epic 33): o selo do pacote do site entra no lugar do
+   * selo do status do vídeo. Default 'video'.
+   */
+  statusBadge?: 'video' | 'site'
 }
 
 /**
@@ -29,7 +36,7 @@ interface VideoListItemProps {
  * @see Story 11-2 - Reabrir Episódio (sent videos clickable)
  * @see Story 14.13 - Variant Social (sentAppearance prop)
  */
-export function VideoListItem({ video, isSelected, onSelect, onReopenRequest, sentAppearance = 'dimmed' }: VideoListItemProps) {
+export function VideoListItem({ video, isSelected, onSelect, onReopenRequest, sentAppearance = 'dimmed', statusBadge = 'video' }: VideoListItemProps) {
   const { isProcessing: isLLMProcessing } = useLLMProcessing()
   // Prefer storageThumbnailUrl (works for draft/private videos), fall back to YouTube URL
   const thumbnailUrl = video.storageThumbnailUrl || getBestThumbnailUrl(video.thumbnails)
@@ -101,12 +108,16 @@ export function VideoListItem({ video, isSelected, onSelect, onReopenRequest, se
 
         {/* Badges */}
         <div className="flex gap-1.5 overflow-hidden">
-          <Badge variant="outline" className={cn('text-xs', statusColors[video.status])}>
-            {video.status === 'sent' && (
-              <Check data-testid="check-icon" className="mr-1 h-3 w-3" />
-            )}
-            {statusLabels[video.status]}
-          </Badge>
+          {statusBadge === 'site' ? (
+            <SitePackageBadge status={video.sitePackageStatus} />
+          ) : (
+            <Badge variant="outline" className={cn('text-xs', statusColors[video.status])}>
+              {video.status === 'sent' && (
+                <Check data-testid="check-icon" className="mr-1 h-3 w-3" />
+              )}
+              {statusLabels[video.status]}
+            </Badge>
+          )}
           <Badge variant="outline" className={cn('text-xs', typeColors[video.videoType])}>
             {typeLabels[video.videoType]}
           </Badge>

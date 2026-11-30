@@ -227,4 +227,45 @@ describe('useVideos', () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
   })
+
+  // Epic 33, story 33.4 — aba Site
+  it('manda sitePending=true e volta para a página 1 quando o filtro do site muda', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        data: mockVideos,
+        pagination: { page: 1, limit: 20, totalCount: 50, totalPages: 3 },
+      }),
+    })
+
+    const { result, rerender } = renderHook(
+      ({ sitePending }: { sitePending: boolean }) => useVideos({ statusFilter: 'all', typeFilter: 'episode', sitePending }),
+      { initialProps: { sitePending: true } }
+    )
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false)
+    })
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/videos?page=1&limit=20&type=episode&sitePending=true',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+
+    result.current.setPage(2)
+    await waitFor(() => {
+      expect(result.current.page).toBe(2)
+    })
+
+    rerender({ sitePending: false })
+
+    await waitFor(() => {
+      expect(result.current.page).toBe(1)
+    })
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenLastCalledWith(
+        '/api/videos?page=1&limit=20&type=episode',
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
+    })
+  })
 })

@@ -94,6 +94,10 @@ vi.mock('@/components/debug/debug-logs-layout', () => ({
   DebugLogsLayout: () => <div data-testid="debug-logs-layout">DebugLogsLayout</div>,
 }))
 
+vi.mock('@/components/site/site-layout', () => ({
+  SiteLayout: () => <div data-testid="site-layout">SiteLayout</div>,
+}))
+
 vi.mock('@/components/adwords/adwords-layout', () => ({
   AdwordsLayout: () => <div data-testid="adwords-layout">AdwordsLayout</div>,
 }))
@@ -377,6 +381,50 @@ describe('VideosLayout', () => {
       render(<VideosLayout />)
 
       await vi.waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/videos'))
+    })
+  })
+
+  // Epic 33, story 33.4 — aba Site. "Carregando" não é "desligado".
+  describe('view=site', () => {
+    const withFeatures = (features: Record<string, boolean>) => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ data: { features } }),
+      })
+    }
+
+    beforeEach(() => {
+      mockGet.mockImplementation((key: string) => (key === 'view' ? 'site' : null))
+    })
+
+    it('não redireciona enquanto as features carregam e depois mostra a aba', async () => {
+      withFeatures({ site: true })
+
+      render(<VideosLayout />)
+
+      expect(mockReplace).not.toHaveBeenCalled()
+      expect(screen.queryByTestId('site-layout')).not.toBeInTheDocument()
+
+      expect(await screen.findByTestId('site-layout')).toBeInTheDocument()
+      expect(mockReplace).not.toHaveBeenCalled()
+    })
+
+    it('redireciona quando o sinalizador está desligado', async () => {
+      withFeatures({ site: false })
+
+      render(<VideosLayout />)
+
+      await vi.waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/videos'))
+      expect(screen.queryByTestId('site-layout')).not.toBeInTheDocument()
+    })
+
+    it('redireciona quando o sinalizador está ausente', async () => {
+      withFeatures({ newsletter: true })
+
+      render(<VideosLayout />)
+
+      await vi.waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/videos'))
+      expect(screen.queryByTestId('site-layout')).not.toBeInTheDocument()
     })
   })
 })

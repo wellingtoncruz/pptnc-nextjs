@@ -61,3 +61,14 @@ gcloud firestore indexes composite list \
 ```
 
 Os 6 precisam estar `READY`.
+
+## Consultas que não exigem índice composto
+
+- `videos.where('scheduledPublishAt', '<', agora)` (story 33.31, sync em
+  `src/lib/sync/refresh-publication-dates.ts`): desigualdade em um campo só, servida
+  pelo índice de campo único que o Firestore cria automaticamente. Não há índice
+  novo neste arquivo nem `fieldOverrides`; se um dia `scheduledPublishAt` for
+  isentado da indexação automática, a consulta passa a falhar: o `datesRefresh`
+  do resultado do sync sai com `failed: true`, o erro vai ao log como
+  `Failed to query scheduled videos for publication dates` e a releitura dos não
+  públicos segue igual.

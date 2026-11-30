@@ -11,7 +11,7 @@ vi.mock('@/lib/logger', () => ({
 
 import { FeaturesSettingsForm } from './features-settings-form'
 
-const defaultFeatures = { editorial: true, news: true, includeLivestreams: false, socialMedia: false, adwords: false, newsletter: false, llmDebugMode: false, socialPublish: false, thumbnailGeneration: false, extraImagesGeneration: false, youtubePublish: true, syncRemovesDeletedVideos: false }
+const defaultFeatures = { editorial: true, news: true, includeLivestreams: false, socialMedia: false, adwords: false, newsletter: false, site: false, llmDebugMode: false, socialPublish: false, thumbnailGeneration: false, extraImagesGeneration: false, youtubePublish: true, syncRemovesDeletedVideos: false }
 
 /**
  * Body PATCH esperado, derivado de `defaultFeatures` + o toggle sob teste.
@@ -270,6 +270,29 @@ describe('FeaturesSettingsForm', () => {
       expect(mockFetch).toHaveBeenCalledWith('/api/podcast', expect.objectContaining({
         method: 'PATCH',
         body: expectedFeaturesBody({ newsletter: true }),
+      }))
+    })
+  })
+
+  // Epic 33 / Story 33.4 — aba Site
+  it('renders site toggle as unchecked by default', () => {
+    render(<FeaturesSettingsForm features={defaultFeatures} />)
+
+    expect(screen.getByLabelText('Site')).toHaveAttribute('data-state', 'unchecked')
+  })
+
+  it('calls API when site toggle is changed', async () => {
+    render(<FeaturesSettingsForm features={defaultFeatures} />)
+
+    const siteSwitch = screen.getByLabelText('Site')
+    await act(async () => {
+      siteSwitch.click()
+    })
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/api/podcast', expect.objectContaining({
+        method: 'PATCH',
+        body: expectedFeaturesBody({ site: true }),
       }))
     })
   })

@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
-import { PanelLeftClose, PanelLeftOpen, LayoutDashboard, Video, FileText, Newspaper, Share2, Megaphone, Mail, CalendarClock, Users, Settings, Bug, LogOut } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen, LayoutDashboard, Video, FileText, Newspaper, Share2, Megaphone, Mail, Globe, CalendarClock, Users, Settings, Bug, LogOut } from 'lucide-react'
 import { signOut } from 'next-auth/react'
 
 import { cn } from '@/lib/utils'
@@ -23,6 +23,7 @@ interface PodcastFeatures {
   socialMedia?: boolean
   adwords?: boolean
   newsletter?: boolean
+  site?: boolean
   socialPublish?: boolean
   llmDebugMode?: boolean
 }
@@ -77,6 +78,7 @@ export function Sidebar({ userName, features, enabledSocialNetworks, llmConfig }
     const isSocialView = searchParams.get('view') === 'social'
     const isAdwordsView = searchParams.get('view') === 'adwords'
     const isNewsletterView = searchParams.get('view') === 'newsletter'
+    const isSiteView = searchParams.get('view') === 'site'
     const isDebugView = searchParams.get('view') === 'debug'
     const isScheduledPostsView = searchParams.get('view') === 'scheduled-posts'
 
@@ -95,7 +97,7 @@ export function Sidebar({ userName, features, enabledSocialNetworks, llmConfig }
         href: '/videos',
         label: 'Vídeos',
         icon: Video,
-        isActive: (pathname === '/videos' || pathname?.startsWith('/videos/')) && !isSettingsView && !isUsersView && !isEditorialView && !isNewsView && !isSocialView && !isAdwordsView && !isNewsletterView && !isScheduledPostsView && !isDebugView,
+        isActive: (pathname === '/videos' || pathname?.startsWith('/videos/')) && !isSettingsView && !isUsersView && !isEditorialView && !isNewsView && !isSocialView && !isAdwordsView && !isNewsletterView && !isSiteView && !isScheduledPostsView && !isDebugView,
         adminOnly: false,
       },
       ...(features?.editorial !== false ? [{
@@ -133,6 +135,14 @@ export function Sidebar({ userName, features, enabledSocialNetworks, llmConfig }
         label: 'Newsletter',
         icon: Mail,
         isActive: isNewsletterView,
+        adminOnly: false,
+      }] : []),
+      // Epic 33 (story 33.4): depois de Newsletter, antes de Agendamentos.
+      ...(features?.site === true ? [{
+        href: '/videos?view=site',
+        label: 'Site',
+        icon: Globe,
+        isActive: isSiteView,
         adminOnly: false,
       }] : []),
       ...(features?.socialPublish === true ? [{

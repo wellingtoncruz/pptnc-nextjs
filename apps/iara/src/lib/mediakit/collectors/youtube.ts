@@ -24,9 +24,8 @@ import { z } from 'zod'
 import { getAdminDb } from '@/lib/firebase/admin'
 import { PODCAST_ID } from '@/lib/firebase/config'
 import { readMediakit } from '@/lib/firebase/mediakit-admin'
-import { getUserTokens, saveUserTokens } from '@/lib/firebase/tokens'
-import { isTokenExpired, refreshAccessToken } from '@/lib/auth/refresh-token'
 import { log } from '@/lib/logger'
+import { resolveStoredAccessToken, StoredAccessTokenError } from '@/lib/youtube/stored-access-token'
 
 import type { CollectorAdapter, SectionWrite } from './runner'
 import {
@@ -60,40 +59,17 @@ export class YoutubeAdapterError extends Error {
   }
 }
 
-/** Producer's user id: env override, else the single user holding tokens. */
-async function resolveUserId(): Promise<string> {
-  const fromEnv = process.env.MEDIAKIT_YOUTUBE_USER_ID
-  if (fromEnv) return fromEnv
-
-  const db = getAdminDb()
-  const users = await db.collection('podcasts').doc(PODCAST_ID).collection('users').get()
-  for (const doc of users.docs) {
-    const tokens = await getUserTokens(doc.id)
-    if (tokens?.refreshToken) return doc.id
-  }
-  throw new YoutubeAdapterError(
-    'no user with stored OAuth tokens found (set MEDIAKIT_YOUTUBE_USER_ID or sign in)'
-  )
-}
-
+/** Producer's stored OAuth (shared with the Sync job — story 33.30). */
 async function resolveAccessToken(): Promise<string> {
-  const userId = await resolveUserId()
-  const tokens = await getUserTokens(userId)
-  if (!tokens) throw new YoutubeAdapterError(`no tokens for user ${userId}`)
-
-  if (!isTokenExpired(tokens.expiresAt)) return tokens.accessToken
-
-  if (!tokens.refreshToken) {
-    throw new YoutubeAdapterError(`token expired and no refresh token for user ${userId}`)
+  try {
+    return await resolveStoredAccessToken({
+      userIdEnv: 'MEDIAKIT_YOUTUBE_USER_ID',
+      consumer: 'mediakit collector',
+    })
+  } catch (error) {
+    if (error instanceof StoredAccessTokenError) throw new YoutubeAdapterError(error.message)
+    throw error
   }
-  const refreshed = await refreshAccessToken(tokens.refreshToken)
-  await saveUserTokens(userId, {
-    accessToken: refreshed.accessToken,
-    refreshToken: tokens.refreshToken,
-    expiresAt: refreshed.expiresAt,
-  })
-  log('INFO', 'YouTube token refreshed for mediakit collector', { userId })
-  return refreshed.accessToken
 }
 
 /**

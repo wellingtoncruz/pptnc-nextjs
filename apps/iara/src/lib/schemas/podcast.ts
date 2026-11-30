@@ -229,6 +229,17 @@ export const NewsPromptsSchema = z.object({
 })
 
 /**
+ * Site prompts - prompts do site público (Epic 33).
+ *
+ * Includes: site_package (texto do episódio: resumo, pontos principais e convidados)
+ * e site_topic_intro (introdução da página de tema, story 33.10)
+ */
+export const SitePromptsSchema = z.object({
+  site_package: PromptFieldSchema.optional(),
+  site_topic_intro: PromptFieldSchema.optional(),
+})
+
+/**
  * Prompts schema - AI prompts organized by video type + resource type.
  * Each video type has multiple specific prompts.
  * News prompts are optional (backward-compatible).
@@ -250,6 +261,7 @@ export const PromptsSchema = z.object({
   reel: ReelPromptsSchema,
   standalone: StandalonePromptsSchema.optional(),
   news: NewsPromptsSchema.optional(),
+  site: SitePromptsSchema.optional(),
 })
 
 /**
@@ -367,6 +379,14 @@ export const DEFAULT_NEWS_PROMPTS = {
 }
 
 /**
+ * Default Site prompts (Epic 33).
+ */
+export const DEFAULT_SITE_PROMPTS = {
+  site_package: { ...DEFAULT_PROMPT_FIELD },
+  site_topic_intro: { ...DEFAULT_PROMPT_FIELD },
+}
+
+/**
  * Default prompts for all video types + resources.
  */
 export const DEFAULT_PROMPTS = {
@@ -374,6 +394,7 @@ export const DEFAULT_PROMPTS = {
   cut: DEFAULT_CUT_PROMPTS,
   reel: DEFAULT_REEL_PROMPTS,
   news: DEFAULT_NEWS_PROMPTS,
+  site: DEFAULT_SITE_PROMPTS,
 }
 
 /**
@@ -512,6 +533,11 @@ export const PodcastSchema = z.object({
     adwords: z.boolean().default(false),
     /** Enable newsletter generation section. Default: false (hidden until explicitly enabled). */
     newsletter: z.boolean().default(false),
+    /**
+     * Habilita a aba Site (Epic 33, story 33.4): geração do texto dos episódios
+     * para o site público. Default: false (oculta até ser ligada).
+     */
+    site: z.boolean().default(false),
     /** Enable LLM debug mode: logs prompts and responses to Firestore. Default: false. */
     llmDebugMode: z.boolean().default(false),
     /** Enable scheduled publishing to social networks. Default: false. */
