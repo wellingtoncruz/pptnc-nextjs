@@ -31,14 +31,22 @@ const NonEmptyTextSchema = z.string().trim().min(1, 'Campo vazio')
 
 /**
  * Tamanho máximo de cada ponto principal (contrato com o site, 30/11/2026).
- * Vale na resposta do LLM, na gravação e na edição.
+ *
+ * Decisão do Wellington de 30/11/2026 ("Siga a recomendação"): o limite vale
+ * só para o Revisado ("Salvar revisão"), que é o que o site publica. A resposta
+ * do LLM com ponto mais longo é aceita e gravada como Rascunho, e a guarda
+ * automática do Rascunho também aceita (não perde edição em andamento); no
+ * editor, o contador do ponto fica vermelho e o produtor encurta.
  */
 export const SITE_PACKAGE_KEY_POINT_MAX_LENGTH = 160
 
 const KEY_POINTS_COUNT_MESSAGE = `Devem ser de ${SITE_PACKAGE_MIN_KEY_POINTS} a ${SITE_PACKAGE_MAX_KEY_POINTS} pontos principais`
 
+/** Mensagem do ponto acima do limite no "Salvar revisão". */
+export const KEY_POINT_TOO_LONG_MESSAGE = `Ponto acima de ${SITE_PACKAGE_KEY_POINT_MAX_LENGTH} caracteres: encurte para salvar a revisão`
+
 /**
- * Ponto principal: uma frase, não vazia, com até 160 caracteres.
+ * Ponto principal do Revisado: uma frase, não vazia, com até 160 caracteres.
  *
  * Decisão do Wellington de 30/11/2026 ("Vamos trabalhar com o texto puro de
  * payload para o modelo, não é necessário marcações de tempo [...] Os pontos
@@ -46,23 +54,34 @@ const KEY_POINTS_COUNT_MESSAGE = `Devem ser de ${SITE_PACKAGE_MIN_KEY_POINTS} a 
  */
 export const SitePackageKeyPointSchema = NonEmptyTextSchema.max(
   SITE_PACKAGE_KEY_POINT_MAX_LENGTH,
-  `Ponto acima de ${SITE_PACKAGE_KEY_POINT_MAX_LENGTH} caracteres`
+  KEY_POINT_TOO_LONG_MESSAGE
 )
 
 /** De 5 a 7 frases, na ordem em que aparecem no episódio (cronológica). */
-const KeyPointsSchema = z
-  .array(SitePackageKeyPointSchema)
-  .min(SITE_PACKAGE_MIN_KEY_POINTS, KEY_POINTS_COUNT_MESSAGE)
-  .max(SITE_PACKAGE_MAX_KEY_POINTS, KEY_POINTS_COUNT_MESSAGE)
+function keyPointsSchema(point: z.ZodType<string, string>) {
+  return z
+    .array(point)
+    .min(SITE_PACKAGE_MIN_KEY_POINTS, KEY_POINTS_COUNT_MESSAGE)
+    .max(SITE_PACKAGE_MAX_KEY_POINTS, KEY_POINTS_COUNT_MESSAGE)
+}
 
 /**
- * Contrato de dados com o site (story 33.6): `keyPoints: string[]`, de 5 a 7
- * frases não vazias, cada uma com até 160 caracteres, em ordem cronológica.
+ * Conteúdo do Rascunho (resposta do LLM e gravação da geração): de 5 a 7 frases
+ * não vazias, em ordem cronológica. Sem o limite de 160 por ponto (30/11/2026).
  */
 export const SitePackageContentSchema = z.object({
   summary: NonEmptyTextSchema,
-  keyPoints: KeyPointsSchema,
+  keyPoints: keyPointsSchema(NonEmptyTextSchema),
   guestsText: NonEmptyTextSchema,
+})
+
+/**
+ * Contrato de dados com o site (story 33.6), que só publica o Revisado:
+ * `keyPoints: string[]`, de 5 a 7 frases não vazias, cada uma com até 160
+ * caracteres, em ordem cronológica.
+ */
+export const SitePackageReviewedContentSchema = SitePackageContentSchema.extend({
+  keyPoints: keyPointsSchema(SitePackageKeyPointSchema),
 })
 
 const EditTextSchema = NonEmptyTextSchema.max(
@@ -72,20 +91,29 @@ const EditTextSchema = NonEmptyTextSchema.max(
 
 /**
  * Conteúdo completo editado pelo produtor (story 33.5, "Salvar revisão"): as
- * regras do conteúdo mais o limite de tamanho do resumo e dos convidados. Os
- * pontos ficam na ordem em que o produtor os deixou.
+ * regras do Revisado (pontos com até 160 caracteres) mais o limite de tamanho
+ * do resumo e dos convidados. Os pontos ficam na ordem em que o produtor os deixou.
  */
 export const SitePackageEditSchema = z.object({
   summary: EditTextSchema,
-  keyPoints: KeyPointsSchema,
+  keyPoints: keyPointsSchema(SitePackageKeyPointSchema),
   guestsText: EditTextSchema,
 })
 
 /**
  * Edição parcial (guarda automática do Rascunho): qualquer subconjunto das três
- * partes, cada uma com as regras da edição completa.
+ * partes. Os pontos não têm o limite de 160 aqui (30/11/2026): passar dele não
+ * pode descartar a edição em andamento; só o "Salvar revisão" exige. Cada ponto
+ * fica sob o mesmo teto técnico do resumo.
  */
-export const SitePackagePatchSchema = SitePackageEditSchema.partial().strict()
+export const SitePackagePatchSchema = z
+  .object({
+    summary: EditTextSchema,
+    keyPoints: keyPointsSchema(EditTextSchema),
+    guestsText: EditTextSchema,
+  })
+  .partial()
+  .strict()
 
 /**
  * Leitura defensiva dos pontos gravados: o formato anterior a 30/11/2026
@@ -111,10 +139,7 @@ export const SitePackageSchema = z.object({
   summary: NonEmptyTextSchema,
   keyPoints: z.preprocess(
     legacyKeyPointsToText,
-    z
-      .array(NonEmptyTextSchema)
-      .min(SITE_PACKAGE_MIN_KEY_POINTS, KEY_POINTS_COUNT_MESSAGE)
-      .max(SITE_PACKAGE_MAX_KEY_POINTS, KEY_POINTS_COUNT_MESSAGE)
+    keyPointsSchema(NonEmptyTextSchema)
   ),
   guestsText: NonEmptyTextSchema,
   status: SitePackageStatusSchema,
@@ -132,7 +157,8 @@ export const SitePackageLLMResponseSchema = z.object({
 /**
  * Valida a resposta do LLM e devolve o conteúdo pronto para gravar.
  *
- * Regras: campos não vazios; de 5 a 7 pontos; cada ponto com até 160 caracteres.
+ * Regras: campos não vazios; de 5 a 7 pontos. Ponto com mais de 160 caracteres
+ * é aceito (vira Rascunho; o limite vale no "Salvar revisão"), desde 30/11/2026.
  *
  * @throws ZodError quando a resposta não cumpre as regras.
  */

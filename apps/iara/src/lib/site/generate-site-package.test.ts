@@ -309,14 +309,16 @@ describe('lote assíncrono: request e finalize (story 33.7, 30/11)', () => {
     expect(mockSaveGeneratedSitePackageIfAbsent).toHaveBeenCalledWith('video-9', content)
   })
 
-  it('finalizeSitePackageResponse: ponto acima de 160 caracteres é INVALID_RESPONSE', async () => {
-    const error = await finalizeSitePackageResponse(
+  it('finalizeSitePackageResponse: ponto de 200 caracteres é aceito e gravado como Rascunho (30/11/2026)', async () => {
+    const long = 'x'.repeat(200)
+    const result = await finalizeSitePackageResponse(
       { videoId: 'video-9', costModel: 'claude-sonnet-5-5' },
-      { data: { ...llmData, keyPoints: [...llmData.keyPoints.slice(0, 4), 'x'.repeat(161)] } },
+      { data: { ...llmData, keyPoints: [...llmData.keyPoints.slice(0, 4), long] } },
       usage,
       { save: 'if-absent', costFactor: 0.5 }
-    ).catch((e: unknown) => e)
-    expect((error as LLMError).code).toBe('INVALID_RESPONSE')
-    expect(mockSaveGeneratedSitePackageIfAbsent).not.toHaveBeenCalled()
+    )
+    const expected = { ...content, keyPoints: [...content.keyPoints.slice(0, 4), long] }
+    expect(result).toEqual({ saved: true, content: expected, usage, previousStatus: null })
+    expect(mockSaveGeneratedSitePackageIfAbsent).toHaveBeenCalledWith('video-9', expected)
   })
 })

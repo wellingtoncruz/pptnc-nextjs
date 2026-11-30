@@ -219,21 +219,46 @@ describe('SitePackageEditor', () => {
       expect(lastReviewed().keyPoints).toEqual(['Novo ponto', 'Ponto 2', 'Ponto 3', 'Ponto 4', 'Ponto 5'])
     })
 
-    it('ponto acima de 160 caracteres: contador em erro, campo apontado e não salva', async () => {
+    it('ponto acima de 160 caracteres: contador vermelho, Rascunho guardado, "Salvar revisão" recusado', async () => {
       const { user } = setup()
       const first = screen.getByLabelText('Texto do ponto 1')
       await user.clear(first)
       await user.click(first)
       await user.paste('x'.repeat(161))
-      expect(screen.getAllByTestId('site-key-point-counter')[0]).toHaveTextContent('161/160')
-      expect(screen.getByText('Texto acima de 160 caracteres')).toBeInTheDocument()
+      const counter = screen.getAllByTestId('site-key-point-counter')[0]
+      expect(counter).toHaveTextContent('161/160')
+      expect(counter).toHaveClass('text-destructive')
+      expect(screen.getByText('Ponto acima de 160 caracteres: encurte para salvar a revisão')).toBeInTheDocument()
       expect(first).toHaveAttribute('aria-invalid', 'true')
+
+      // A guarda automática do Rascunho não perde a edição (30/11/2026).
+      await act(async () => {
+        vi.advanceTimersByTime(SITE_PACKAGE_AUTOSAVE_DELAY_MS + 50)
+      })
+      await waitFor(() => expect(onSaveDraft).toHaveBeenCalled())
+      expect(onSaveDraft.mock.calls.at(-1)?.[0].keyPoints[0]).toBe('x'.repeat(161))
 
       await user.click(saveReview())
       expect(onSaveReview).not.toHaveBeenCalled()
-      expect(onSaveDraft).not.toHaveBeenCalled()
-      expect(screen.getByTestId('site-review-error')).toHaveTextContent('Corrija os campos marcados')
+      expect(screen.getByTestId('site-review-error')).toHaveTextContent(
+        'Encurte os pontos marcados para até 160 caracteres antes de salvar a revisão.'
+      )
       expect(first).toHaveFocus()
+    })
+
+    it('Revisado com ponto acima de 160 caracteres: nada é guardado e "Salvar revisão" é recusado', async () => {
+      const { user } = setup({ status: 'reviewed', reviewedAt: '2026-11-21T19:45:00.000Z' })
+      const first = screen.getByLabelText('Texto do ponto 1')
+      await user.clear(first)
+      await user.click(first)
+      await user.paste('x'.repeat(161))
+      await act(async () => {
+        vi.advanceTimersByTime(SITE_PACKAGE_AUTOSAVE_DELAY_MS + 50)
+      })
+      await user.click(saveReview())
+      expect(onSaveDraft).not.toHaveBeenCalled()
+      expect(onSaveReview).not.toHaveBeenCalled()
+      expect(screen.getByTestId('site-review-error')).toHaveTextContent('Encurte os pontos marcados')
     })
 
     it('com 4 pontos, "Salvar revisão" não grava', async () => {
@@ -312,12 +337,13 @@ describe('validateEditorState', () => {
     expect(v.payload?.summary).toBe('Resumo')
   })
 
-  it('ponto com 160 caracteres é aceito; com 161, não', () => {
+  it('ponto com 160 caracteres é aceito; com 161, só no Rascunho (não na revisão)', () => {
     const at = 'x'.repeat(160)
     expect(validateEditorState(state(['A', 'B', 'C', 'D', at])).payload).not.toBeNull()
     const v = validateEditorState(state(['A', 'B', 'C', 'D', `${at}x`]))
     expect(v.payload).toBeNull()
-    expect(v.points.p4).toBe('Texto acima de 160 caracteres')
+    expect(v.draftPayload?.keyPoints[4]).toBe(`${at}x`)
+    expect(v.points.p4).toBe('Ponto acima de 160 caracteres: encurte para salvar a revisão')
   })
 
   it('8 pontos é inválido', () => {

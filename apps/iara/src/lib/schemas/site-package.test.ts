@@ -8,6 +8,8 @@ import {
   SitePackageContentSchema,
   SitePackageEditSchema,
   SitePackagePatchSchema,
+  SitePackageReviewedContentSchema,
+  KEY_POINT_TOO_LONG_MESSAGE,
   SitePackageSchema,
   parseSiteTopicIntroLLMResponse,
   SITE_TOPIC_INTRO_MAX_LENGTH,
@@ -47,12 +49,10 @@ describe('parseSitePackageLLMResponse (pontos sem tempo, 30/11/2026)', () => {
     expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: points(8) }))).toThrow(ZodError)
   })
 
-  it('aceita ponto com 160 caracteres e rejeita com 161', () => {
-    const at = 'x'.repeat(SITE_PACKAGE_KEY_POINT_MAX_LENGTH)
-    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: [...points(4), at] }))).not.toThrow()
-    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: [...points(4), `${at}x`] }))).toThrow(
-      /160 caracteres/
-    )
+  it('aceita ponto acima de 160 caracteres (vira Rascunho; decisão de 30/11/2026)', () => {
+    const long = 'x'.repeat(200)
+    const result = parseSitePackageLLMResponse(llmResponse({ keyPoints: [...points(4), long] }))
+    expect(result.keyPoints[4]).toBe(long)
   })
 
   it('rejeita o formato antigo com tempo', () => {
@@ -76,12 +76,24 @@ describe('parseSitePackageLLMResponse (pontos sem tempo, 30/11/2026)', () => {
 })
 
 describe('SitePackageContentSchema (gravação)', () => {
-  it('aplica o contrato com o site: 5 a 7 frases de até 160 caracteres', () => {
+  it('Rascunho: 5 a 7 frases, aceitando ponto acima de 160 caracteres', () => {
     const base = { summary: 'Resumo', guestsText: 'Conv' }
     expect(SitePackageContentSchema.safeParse({ ...base, keyPoints: points(5) }).success).toBe(true)
     expect(
       SitePackageContentSchema.safeParse({ ...base, keyPoints: [...points(4), 'x'.repeat(161)] }).success
-    ).toBe(false)
+    ).toBe(true)
+    expect(SitePackageContentSchema.safeParse({ ...base, keyPoints: points(4) }).success).toBe(false)
+  })
+})
+
+describe('SitePackageReviewedContentSchema (Revisado, contrato com o site)', () => {
+  it('aceita ponto com 160 caracteres e rejeita com 161', () => {
+    const base = { summary: 'Resumo', guestsText: 'Conv' }
+    const at = 'x'.repeat(SITE_PACKAGE_KEY_POINT_MAX_LENGTH)
+    expect(SitePackageReviewedContentSchema.safeParse({ ...base, keyPoints: [...points(4), at] }).success).toBe(true)
+    const result = SitePackageReviewedContentSchema.safeParse({ ...base, keyPoints: [...points(4), `${at}x`] })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0].message).toBe(KEY_POINT_TOO_LONG_MESSAGE)
   })
 })
 
@@ -191,9 +203,11 @@ describe('SitePackagePatchSchema (story 33.5)', () => {
     expect(SitePackagePatchSchema.safeParse({ summary: 'Novo', status: 'reviewed' }).success).toBe(false)
   })
 
-  it('confere os pontos: frases de até 160 caracteres, sem tempo', () => {
+  it('confere os pontos: frases sem tempo; acima de 160 caracteres é aceito no Rascunho', () => {
     expect(SitePackagePatchSchema.safeParse({ keyPoints: points(5) }).success).toBe(true)
-    expect(SitePackagePatchSchema.safeParse({ keyPoints: [...points(4), 'x'.repeat(161)] }).success).toBe(false)
+    expect(SitePackagePatchSchema.safeParse({ keyPoints: [...points(4), 'x'.repeat(161)] }).success).toBe(true)
+    const huge = 'x'.repeat(SITE_PACKAGE_MAX_TEXT_LENGTH + 1)
+    expect(SitePackagePatchSchema.safeParse({ keyPoints: [...points(4), huge] }).success).toBe(false)
     const old = points(5).map((text, i) => ({ time: i, text }))
     expect(SitePackagePatchSchema.safeParse({ keyPoints: old }).success).toBe(false)
   })

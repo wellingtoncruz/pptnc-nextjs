@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import type { ReviewOutcome, SiteNotifyState, SitePackageView } from '@/hooks/use-site-package'
 import { useAutoSave } from '@/hooks/use-auto-save'
 import {
+  KEY_POINT_TOO_LONG_MESSAGE,
   SITE_PACKAGE_KEY_POINT_MAX_LENGTH,
   SITE_PACKAGE_MAX_KEY_POINTS,
   SITE_PACKAGE_MAX_TEXT_LENGTH,
@@ -38,8 +39,16 @@ interface Validation {
   count?: string
   /** Erro de cada ponto, pelo id da linha. */
   points: Record<string, string>
-  /** Conteúdo pronto para gravar (pontos na ordem da tela); `null` se inválido. */
+  /**
+   * Conteúdo pronto para o "Salvar revisão" (pontos na ordem da tela); `null`
+   * se inválido, inclusive com ponto acima de 160 caracteres.
+   */
   payload: SitePackageContent | null
+  /**
+   * Conteúdo pronto para a guarda automática do Rascunho: as mesmas regras,
+   * menos o limite de 160 por ponto (30/11/2026); `null` se inválido.
+   */
+  draftPayload: SitePackageContent | null
 }
 
 function textError(value: string, maxLength = SITE_PACKAGE_MAX_TEXT_LENGTH): string | undefined {
@@ -50,8 +59,9 @@ function textError(value: string, maxLength = SITE_PACKAGE_MAX_TEXT_LENGTH): str
 
 /** Validação campo a campo (story 33.5): as mesmas regras que o servidor aplica. */
 export function validateEditorState(state: EditorState): Validation {
-  const validation: Validation = { points: {}, payload: null }
+  const validation: Validation = { points: {}, payload: null, draftPayload: null }
   let valid = true
+  let hasTooLongPoint = false
 
   validation.summary = textError(state.summary)
   validation.guestsText = textError(state.guestsText)
@@ -64,19 +74,24 @@ export function validateEditorState(state: EditorState): Validation {
   }
 
   for (const point of state.points) {
-    const error = textError(point.text, SITE_PACKAGE_KEY_POINT_MAX_LENGTH)
+    const error = textError(point.text)
     if (error) {
       validation.points[point.id] = error
       valid = false
+    } else if (point.text.trim().length > SITE_PACKAGE_KEY_POINT_MAX_LENGTH) {
+      // Não impede a guarda do Rascunho; só o "Salvar revisão" (30/11/2026).
+      validation.points[point.id] = KEY_POINT_TOO_LONG_MESSAGE
+      hasTooLongPoint = true
     }
   }
 
   if (valid) {
-    validation.payload = {
+    validation.draftPayload = {
       summary: state.summary.trim(),
       keyPoints: state.points.map((point) => point.text.trim()),
       guestsText: state.guestsText.trim(),
     }
+    if (!hasTooLongPoint) validation.payload = validation.draftPayload
   }
   return validation
 }
@@ -91,7 +106,7 @@ function initialState(pkg: SitePackageView): EditorState {
 
 /** Chave de comparação do que está na tela com o que está gravado. */
 function contentKey(validation: Validation, state: EditorState): string {
-  if (validation.payload) return JSON.stringify(validation.payload)
+  if (validation.draftPayload) return JSON.stringify(validation.draftPayload)
   return `invalid:${JSON.stringify({ ...state, points: state.points.map(({ text }) => text) })}`
 }
 
@@ -143,7 +158,8 @@ interface SitePackageEditorProps {
  * Editor do pacote do site (Epic 33, story 33.5; wireframe, telas 2 e 3).
  *
  * - Rascunho: a edição válida é guardada automaticamente enquanto o produtor
- *   digita, sem mudar o estado.
+ *   digita, sem mudar o estado. Ponto acima de 160 caracteres é guardado
+ *   (contador vermelho); só o "Salvar revisão" exige o limite (30/11/2026).
  * - Revisado: nada é guardado automaticamente; a edição só é gravada no
  *   "Salvar revisão" (o site só muda aí).
  * - "Salvar revisão" valida, guarda primeiro a edição pendente e só depois
@@ -178,9 +194,10 @@ export function SitePackageEditor({
   const [persistedKey, setPersistedKey] = useState(currentKey)
   const isDirty = currentKey !== persistedKey
 
-  // Guarda automática só no Rascunho, e só de conteúdo válido: o valor
-  // acompanhado pelo useAutoSave só muda nesses casos.
-  const [autoSaveValue, setAutoSaveValue] = useState<SitePackageContent | null>(validation.payload)
+  // Guarda automática só no Rascunho, e só de conteúdo válido para o Rascunho
+  // (ponto acima de 160 é guardado): o valor acompanhado pelo useAutoSave só
+  // muda nesses casos.
+  const [autoSaveValue, setAutoSaveValue] = useState<SitePackageContent | null>(validation.draftPayload)
   const saveDraftCallback = useCallback(async (value: SitePackageContent | null) => {
     if (!value) return
     await onSaveDraft(value)
@@ -199,7 +216,7 @@ export function SitePackageEditor({
     setState(next)
     if (isDraft) {
       const nextValidation = validateEditorState(next)
-      if (nextValidation.payload) setAutoSaveValue(nextValidation.payload)
+      if (nextValidation.draftPayload) setAutoSaveValue(nextValidation.draftPayload)
     }
   }
 
@@ -209,7 +226,7 @@ export function SitePackageEditor({
     flushRef.current = flushSave
   }, [flushSave])
   const flushForLeave = useCallback(() => flushRef.current({ rethrow: true }), [])
-  const canFlushOnLeave = isDraft && validation.payload !== null
+  const canFlushOnLeave = isDraft && validation.draftPayload !== null
 
   useEffect(() => {
     onDirtyChange?.(isDirty, isDirty && canFlushOnLeave ? flushForLeave : undefined)
@@ -245,7 +262,11 @@ export function SitePackageEditor({
     setReviewError(null)
     const payload = validation.payload
     if (!payload) {
-      setReviewError('Corrija os campos marcados antes de salvar a revisão.')
+      setReviewError(
+        validation.draftPayload
+          ? `Encurte os pontos marcados para até ${SITE_PACKAGE_KEY_POINT_MAX_LENGTH} caracteres antes de salvar a revisão.`
+          : 'Corrija os campos marcados antes de salvar a revisão.'
+      )
       focusFirstInvalid()
       return
     }

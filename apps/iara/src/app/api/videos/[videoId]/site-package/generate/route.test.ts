@@ -227,6 +227,17 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
     expect(body.data).not.toHaveProperty('siteNotify')
   })
 
+  it('ponto de 200 caracteres vindo do LLM: aceito e gravado como Rascunho (30/11/2026)', async () => {
+    const long = 'x'.repeat(200)
+    mockCallGenAI.mockResolvedValue({ data: { ...llmData, keyPoints: [...llmData.keyPoints.slice(0, 4), long] }, usage })
+    const res = await POST(createRequest(), createContext())
+    expect(res.status).toBe(200)
+    expect(mockSaveGeneratedSitePackage).toHaveBeenCalledWith(
+      'video-1',
+      expect.objectContaining({ keyPoints: ['Ponto 1', 'Ponto 2', 'Ponto 3', 'Ponto 4', long] })
+    )
+  })
+
   it("story 33.7: a rota gera com save 'overwrite' (nunca o modo do lote)", async () => {
     await POST(createRequest(), createContext())
     expect(mockGenerateSaveModes).toEqual(['overwrite'])
@@ -293,7 +304,6 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
   it.each([
     ['menos de 5 pontos', { ...llmData, keyPoints: llmData.keyPoints.slice(0, 4) }],
     ['mais de 7 pontos', { ...llmData, keyPoints: [...llmData.keyPoints, ...llmData.keyPoints.slice(0, 3)] }],
-    ['ponto acima de 160 caracteres', { ...llmData, keyPoints: [...llmData.keyPoints.slice(0, 4), 'x'.repeat(161)] }],
     ['formato antigo com tempo', { ...llmData, keyPoints: llmData.keyPoints.map((text) => ({ time: '00:01:00', text })) }],
     ['campo vazio', { ...llmData, guestsText: '' }],
   ])('returns 422 and saves nothing on invalid output (%s)', async (_label, data) => {

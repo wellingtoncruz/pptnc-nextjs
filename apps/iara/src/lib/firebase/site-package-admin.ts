@@ -22,7 +22,11 @@
 import { FieldValue } from 'firebase-admin/firestore'
 
 import { log } from '@/lib/logger'
-import { SitePackageContentSchema, SitePackageSchema } from '@/lib/schemas/site-package'
+import {
+  SitePackageContentSchema,
+  SitePackageReviewedContentSchema,
+  SitePackageSchema,
+} from '@/lib/schemas/site-package'
 import type { SitePackage, SitePackageContent, SitePackageStatus } from '@/types/site-package'
 
 import { getVideoDocRef } from './video-doc-ref'
@@ -203,6 +207,7 @@ export async function patchSitePackageFields(
  * servidor, numa escrita só: se a gravação falhar, o estado não muda.
  *
  * Mantém `generatedAt`. Vale para Rascunho e para Revisado (nova revisão).
+ * Exige pontos com até 160 caracteres (o Rascunho aceita mais; 30/11/2026).
  *
  * @throws SitePackageStateError `NOT_FOUND` sem pacote.
  */
@@ -210,7 +215,7 @@ export async function markSitePackageReviewed(
   videoId: string,
   content: SitePackageContent
 ): Promise<void> {
-  const validated = SitePackageContentSchema.parse(content)
+  const validated = SitePackageReviewedContentSchema.parse(content)
   const ref = getVideoDocRef(videoId)
 
   await ref.firestore.runTransaction(async (tx) => {

@@ -139,7 +139,13 @@ describe('POST /api/videos/[videoId]/site-package/review', () => {
     expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
 
     const out = await POST(req(content({ keyPoints: [...points([60, 120, 180, 240]), 'x'.repeat(161)] })), ctx)
-    expect((await out.json()).error.issues[0].path).toBe('keyPoints.4')
+    expect(out.status).toBe(400)
+    const outBody = await out.json()
+    expect(outBody.error.issues[0]).toEqual({
+      path: 'keyPoints.4',
+      message: 'Ponto acima de 160 caracteres: encurte para salvar a revisão',
+    })
+    expect(outBody.error.message).toContain('Ponto acima de 160 caracteres: encurte para salvar a revisão')
 
     expect((await POST(req(content({ guestsText: '' })), ctx)).status).toBe(400)
     expect((await POST(req('x'), ctx)).status).toBe(400)

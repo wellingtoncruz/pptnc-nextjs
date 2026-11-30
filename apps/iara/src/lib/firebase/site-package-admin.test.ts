@@ -96,6 +96,12 @@ describe('saveGeneratedSitePackage', () => {
     expect(update.sitePackage).not.toHaveProperty('reviewedAt')
   })
 
+  it('grava como Rascunho ponto acima de 160 caracteres vindo do LLM (30/11/2026)', async () => {
+    const long = [...keyPoints.slice(0, 4), 'x'.repeat(200)]
+    await saveGeneratedSitePackage('v1', { ...content, keyPoints: long })
+    expect(mockDocUpdate.mock.calls[0][0].sitePackage).toMatchObject({ status: 'draft', keyPoints: long })
+  })
+
   it('não toca status nem updatedAt do vídeo', async () => {
     await saveGeneratedSitePackage('v1', content)
     const update = mockDocUpdate.mock.calls[0][0]
@@ -185,6 +191,12 @@ describe('patchSitePackageFields', () => {
     expect(mockDocUpdate).toHaveBeenCalledWith({ 'sitePackage.summary': 'Novo resumo' })
   })
 
+  it('guarda no Rascunho ponto acima de 160 caracteres (30/11/2026)', async () => {
+    const long = [...keyPoints.slice(0, 4), 'x'.repeat(200)]
+    await patchSitePackageFields('v1', { keyPoints: long })
+    expect(mockDocUpdate).toHaveBeenCalledWith({ 'sitePackage.keyPoints': long })
+  })
+
   it('não grava nada sem campos', async () => {
     await patchSitePackageFields('v1', {})
     expect(mockDocUpdate).not.toHaveBeenCalled()
@@ -228,6 +240,14 @@ describe('markSitePackageReviewed', () => {
 
   it('rejeita conteúdo inválido sem gravar', async () => {
     await expect(markSitePackageReviewed('v1', { ...content, guestsText: '' })).rejects.toThrow()
+    expect(mockDocUpdate).not.toHaveBeenCalled()
+  })
+
+  it('recusa ponto acima de 160 caracteres sem gravar (o Revisado exige o limite)', async () => {
+    const long = [...keyPoints.slice(0, 4), 'x'.repeat(161)]
+    await expect(markSitePackageReviewed('v1', { ...content, keyPoints: long })).rejects.toThrow(
+      /160 caracteres/
+    )
     expect(mockDocUpdate).not.toHaveBeenCalled()
   })
 })

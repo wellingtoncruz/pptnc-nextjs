@@ -6,8 +6,9 @@
  *
  * PATCH: guarda edições de um Rascunho (guarda automática da tela). Aceita
  * qualquer subconjunto de `summary`, `keyPoints` e `guestsText`, com as regras
- * do schema (pontos: frases de até 160 caracteres, na ordem enviada; sem tempo
- * desde 30/11/2026). Não muda o estado. Pacote Revisado responde 409: a alteração do
+ * do schema (pontos: frases na ordem enviada; sem tempo desde 30/11/2026; acima
+ * de 160 caracteres são aceitos no Rascunho, o limite vale só no "Salvar
+ * revisão"). Não muda o estado. Pacote Revisado responde 409: a alteração do
  * Revisado só entra pelo "Salvar revisão" (`./review`).
  */
 

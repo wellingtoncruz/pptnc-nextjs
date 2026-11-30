@@ -143,14 +143,11 @@ describe('PATCH /api/videos/[videoId]/site-package (story 33.5)', () => {
     expect(fields.keyPoints).toEqual(ordered)
   })
 
-  it('400 com o campo apontado quando o ponto passa de 160 caracteres', async () => {
-    const bad = ['P', 'P', 'P', 'P', 'x'.repeat(161)]
-    const res = await PATCH(patchReq({ keyPoints: bad }), ctx)
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.error.code).toBe('VALIDATION_ERROR')
-    expect(body.error.issues).toEqual([{ path: 'keyPoints.4', message: 'Ponto acima de 160 caracteres' }])
-    expect(mockPatchSitePackageFields).not.toHaveBeenCalled()
+  it('Rascunho com ponto acima de 160 caracteres é guardado (só o "Salvar revisão" exige o limite)', async () => {
+    const long = ['P', 'P', 'P', 'P', 'x'.repeat(200)]
+    const res = await PATCH(patchReq({ keyPoints: long }), ctx)
+    expect(res.status).toBe(200)
+    expect(mockPatchSitePackageFields).toHaveBeenCalledWith('video-1', { keyPoints: long })
   })
 
   it('400 para 4 pontos, parte vazia, campo desconhecido e corpo inválido', async () => {
