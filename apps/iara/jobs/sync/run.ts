@@ -1,11 +1,12 @@
 /**
- * Entrypoint do Cloud Run Job `iara-sync` (story 33.30).
+ * Sync da IAra sem tela (story 33.30), executado como passo do build do site.
  *
  * Roda o MESMO Sync do botão "Sincronizar" (`syncVideos`), sem tela, com o
  * OAuth do dono do canal guardado no banco (renovado quando expirado — o
- * mesmo acesso do job do mídia kit). Sem agendamento próprio: quem executa é
- * o build do site (`_SYNC=true`, `gcloud run jobs execute iara-sync --wait`)
- * ou alguém à mão.
+ * mesmo acesso do job do mídia kit). Não é Cloud Run Job nem tem agendamento
+ * próprio: quem executa é o passo `sync-iara` do `apps/web/cloudbuild.yaml`
+ * (só com `_SYNC=true`), dentro do Cloud Build, antes do `next build`; ou
+ * alguém à mão. Saída != 0 derruba o build do site.
  *
  * Execução local (dev): npx tsx jobs/sync/run.ts
  * Usuário do canal: env opcional SYNC_YOUTUBE_USER_ID; sem ela, o primeiro
@@ -52,7 +53,7 @@ export async function main(): Promise<void> {
     return
   }
   // Explícito: clientes de Storage/Vertex podem segurar o event loop e travar
-  // o `--wait` do build do site.
+  // o passo do build do site.
   process.exit(0)
 }
 
