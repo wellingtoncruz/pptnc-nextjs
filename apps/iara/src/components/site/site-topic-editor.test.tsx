@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { act, render, screen, waitFor } from '@/test-utils'
@@ -12,6 +13,7 @@ vi.mock('@/lib/jobs/run-async-job', () => ({
 vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
 
 import { SITE_TOPIC_INTRO_MAX_LENGTH } from '@/lib/schemas/site-package'
+import { resetSiteGenerationRegistry } from '@/lib/site/site-generation-registry'
 
 import { SITE_TOPIC_AUTOSAVE_DELAY_MS, SiteTopicEditor, validateTopicIntroText } from './site-topic-editor'
 
@@ -47,6 +49,7 @@ function renderEditor(props: Partial<React.ComponentProps<typeof SiteTopicEditor
 describe('SiteTopicEditor', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetSiteGenerationRegistry()
     global.fetch = fetchMock as unknown as typeof fetch
   })
 
@@ -54,25 +57,18 @@ describe('SiteTopicEditor', () => {
     fetchMock.mockReset()
   })
 
-  it('tema Novo: nome, selo novo e "Gerar"; sem "Regerar" nem "Salvar revisão"', () => {
-    renderEditor()
-
-    expect(screen.getByText('Inteligência Artificial')).toBeInTheDocument()
-    expect(screen.getByTestId('site-package-badge')).toHaveTextContent('novo')
-    expect(screen.getByText('Este tema ainda não tem introdução para o site.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Gerar' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Regerar' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Salvar revisão' })).not.toBeInTheDocument()
-  })
-
-  it('"Gerar" roda o job da rota do tema (id codificado) e relê a lista', async () => {
-    const user = userEvent.setup()
+  it('tema Novo: gera sozinho uma vez, com o andamento; sem "Gerar", "Regerar" nem "Salvar revisão"', async () => {
     let resolveJob: (value: unknown) => void = () => {}
     mockRunAsyncJob.mockReturnValue(new Promise((resolve) => { resolveJob = resolve }))
     const { props } = renderEditor()
 
-    await user.click(screen.getByRole('button', { name: 'Gerar' }))
+    expect(screen.getByText('Inteligência Artificial')).toBeInTheDocument()
+    expect(screen.getByTestId('site-package-badge')).toHaveTextContent('novo')
     expect(screen.getByText('Gerando a introdução do tema…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Gerar' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Regerar' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Salvar revisão' })).not.toBeInTheDocument()
+    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
     expect(mockRunAsyncJob).toHaveBeenCalledWith(
       expect.objectContaining({ url: '/api/site/topics/Intelig%C3%AAncia%20Artificial/generate' })
     )
@@ -81,17 +77,54 @@ describe('SiteTopicEditor', () => {
     await waitFor(() => expect(props.onRefresh).toHaveBeenCalledTimes(1))
   })
 
-  it('falha na geração: erro à vista e "Tentar novamente" gera de novo', async () => {
+  it('StrictMode (efeito duplo): uma geração só', async () => {
+    mockRunAsyncJob.mockReturnValue(new Promise(() => {}))
+    render(
+      <StrictMode>
+        <SiteTopicEditor topic={topic()} onRefresh={vi.fn().mockResolvedValue(undefined)} onIntroSaved={vi.fn()} />
+      </StrictMode>
+    )
+    expect(await screen.findByText('Gerando a introdução do tema…')).toBeInTheDocument()
+    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('falha na geração: erro à vista, sem gerar de novo sozinho; "Tentar novamente" gera', async () => {
     const user = userEvent.setup()
     mockRunAsyncJob.mockRejectedValueOnce(new Error('Prompt "Introdução do tema" (Site) não configurado em Configurações'))
-    renderEditor()
+    const { unmount } = renderEditor()
 
-    await user.click(screen.getByRole('button', { name: 'Gerar' }))
     expect(await screen.findByTestId('site-topic-error')).toHaveTextContent('não configurado em Configurações')
+    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
+
+    // Voltar ao tema depois do erro: mostra o erro, não regera.
+    unmount()
+    renderEditor()
+    expect(screen.getByTestId('site-topic-error')).toHaveTextContent('não configurado em Configurações')
+    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
 
     mockRunAsyncJob.mockResolvedValueOnce({ text: 'ok' })
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
     expect(mockRunAsyncJob).toHaveBeenCalledTimes(2)
+  })
+
+  it('trocar de tema com o job rodando: o job segue; voltar mostra o andamento, sem gerar de novo', async () => {
+    let resolveJob: (value: unknown) => void = () => {}
+    mockRunAsyncJob.mockReturnValueOnce(new Promise((resolve) => { resolveJob = resolve }))
+    const onRefresh = vi.fn().mockResolvedValue(undefined)
+    const first = renderEditor({ onRefresh })
+    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
+
+    first.unmount()
+    renderEditor({ onRefresh })
+    expect(screen.getByText('Gerando a introdução do tema…')).toBeInTheDocument()
+    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveJob({ text: 'Nova' })
+    })
+    // A lista é relida uma vez (pelo job), mesmo com o editor remontado.
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
+    expect(mockRunAsyncJob).toHaveBeenCalledTimes(1)
   })
 
   it('job concluído mas a releitura falha: "Tentar novamente" só relê, sem gerar de novo', async () => {
@@ -100,7 +133,6 @@ describe('SiteTopicEditor', () => {
     const onRefresh = vi.fn().mockRejectedValueOnce(new Error('Falha ao carregar os temas')).mockResolvedValue(undefined)
     renderEditor({ onRefresh })
 
-    await user.click(screen.getByRole('button', { name: 'Gerar' }))
     expect(await screen.findByTestId('site-topic-error')).toHaveTextContent('Falha ao carregar os temas')
 
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))

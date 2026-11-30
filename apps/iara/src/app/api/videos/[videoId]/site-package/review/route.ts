@@ -2,9 +2,10 @@
  * "Salvar revisão" do pacote do site (Epic 33, story 33.5).
  *
  * POST com as três partes (`summary`, `keyPoints`, `guestsText`):
- *   1. valida (regras do schema e minuto dentro da duração);
+ *   1. valida (regras do schema; pontos: frases de até 160 caracteres, sem
+ *      tempo desde 30/11/2026);
  *   2. grava o conteúdo, `status: 'reviewed'` e `reviewedAt` numa escrita só
- *      (os pontos ordenados pelo minuto);
+ *      (os pontos na ordem enviada);
  *   3. só então avisa o site (`notifySite`).
  *
  * A resposta separa a gravação do aviso: `data.package` é o pacote gravado e
@@ -29,7 +30,7 @@ import {
 } from '@/lib/firebase/site-package-admin'
 import { getVideoAdmin } from '@/lib/firebase/videos-admin'
 import { log } from '@/lib/logger'
-import { sitePackageEditSchema } from '@/lib/schemas/site-package'
+import { SitePackageEditSchema } from '@/lib/schemas/site-package'
 import { notifySite } from '@/lib/site/notify-site'
 
 export const runtime = 'nodejs'
@@ -57,7 +58,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
       return notFoundResponse('Video')
     }
 
-    const parsed = sitePackageEditSchema(video.duration ?? 0).safeParse(body)
+    const parsed = SitePackageEditSchema.safeParse(body)
     if (!parsed.success) {
       return sitePackageValidationResponse(parsed.error)
     }

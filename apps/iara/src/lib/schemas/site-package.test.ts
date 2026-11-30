@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { ZodError } from 'zod'
 
 import {
-  parseKeyPointTime,
   parseSitePackageLLMResponse,
+  SITE_PACKAGE_KEY_POINT_MAX_LENGTH,
   SITE_PACKAGE_MAX_TEXT_LENGTH,
-  sitePackageEditSchema,
-  sitePackagePatchSchema,
+  SitePackageContentSchema,
+  SitePackageEditSchema,
+  SitePackagePatchSchema,
   SitePackageSchema,
   parseSiteTopicIntroLLMResponse,
   SITE_TOPIC_INTRO_MAX_LENGTH,
@@ -16,123 +17,79 @@ import {
 
 const timestamp = { toDate: () => new Date('2026-11-28T10:00:00Z') }
 
-function points(times: string[]) {
-  return times.map((time, i) => ({ time, text: `Ponto ${i + 1}` }))
+function points(count: number): string[] {
+  return Array.from({ length: count }, (_, i) => `Ponto ${i + 1}`)
 }
-
-const FIVE = ['00:01:00', '00:10:00', '00:20:00', '00:30:00', '00:40:00']
 
 function llmResponse(overrides: Record<string, unknown> = {}) {
   return {
     summary: 'Resumo do episódio.',
-    keyPoints: points(FIVE),
+    keyPoints: points(5),
     guestsText: 'Texto sobre os convidados.',
     ...overrides,
   }
 }
 
-describe('parseKeyPointTime', () => {
-  it('converte HH:MM:SS em segundos', () => {
-    expect(parseKeyPointTime('01:02:03')).toBe(3723)
-    expect(parseKeyPointTime('00:00:00')).toBe(0)
-  })
-
-  it('aceita hora com 1 dígito e descarta milissegundos do SRT', () => {
-    expect(parseKeyPointTime('1:00:05')).toBe(3605)
-    expect(parseKeyPointTime('00:12:34,567')).toBe(754)
-    expect(parseKeyPointTime('00:12:34.5')).toBe(754)
-  })
-
-  it('rejeita formatos inválidos', () => {
-    expect(parseKeyPointTime('12:34')).toBeNull()
-    expect(parseKeyPointTime('00:61:00')).toBeNull()
-    expect(parseKeyPointTime('abc')).toBeNull()
-    expect(parseKeyPointTime('')).toBeNull()
-  })
-})
-
-describe('parseSitePackageLLMResponse', () => {
-  const duration = 3600
-
-  it('converte os tempos para segundos e mantém as três partes', () => {
-    const result = parseSitePackageLLMResponse(llmResponse(), duration)
+describe('parseSitePackageLLMResponse (pontos sem tempo, 30/11/2026)', () => {
+  it('mantém as três partes e os pontos como frases, na ordem recebida', () => {
+    const result = parseSitePackageLLMResponse(llmResponse({ keyPoints: ['  C  ', 'A', 'B', 'E', 'D'] }))
     expect(result.summary).toBe('Resumo do episódio.')
     expect(result.guestsText).toBe('Texto sobre os convidados.')
-    expect(result.keyPoints.map((p) => p.time)).toEqual([60, 600, 1200, 1800, 2400])
-    expect(result.keyPoints[0].text).toBe('Ponto 1')
+    expect(result.keyPoints).toEqual(['C', 'A', 'B', 'E', 'D'])
   })
 
   it('aceita 7 pontos', () => {
-    const result = parseSitePackageLLMResponse(
-      llmResponse({ keyPoints: points([...FIVE, '00:50:00', '00:55:00']) }),
-      duration
+    expect(parseSitePackageLLMResponse(llmResponse({ keyPoints: points(7) })).keyPoints).toHaveLength(7)
+  })
+
+  it('rejeita menos de 5 e mais de 7 pontos', () => {
+    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: points(4) }))).toThrow(ZodError)
+    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: points(8) }))).toThrow(ZodError)
+  })
+
+  it('aceita ponto com 160 caracteres e rejeita com 161', () => {
+    const at = 'x'.repeat(SITE_PACKAGE_KEY_POINT_MAX_LENGTH)
+    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: [...points(4), at] }))).not.toThrow()
+    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: [...points(4), `${at}x`] }))).toThrow(
+      /160 caracteres/
     )
-    expect(result.keyPoints).toHaveLength(7)
   })
 
-  it('rejeita menos de 5 pontos', () => {
-    expect(() =>
-      parseSitePackageLLMResponse(llmResponse({ keyPoints: points(FIVE.slice(0, 4)) }), duration)
-    ).toThrow(ZodError)
-  })
-
-  it('rejeita mais de 7 pontos', () => {
-    expect(() =>
-      parseSitePackageLLMResponse(
-        llmResponse({ keyPoints: points([...FIVE, '00:50:00', '00:55:00', '00:58:00']) }),
-        duration
-      )
-    ).toThrow(ZodError)
-  })
-
-  it('rejeita tempo fora da duração', () => {
-    expect(() =>
-      parseSitePackageLLMResponse(
-        llmResponse({ keyPoints: points([...FIVE.slice(0, 4), '01:00:01']) }),
-        duration
-      )
-    ).toThrow(/fora da duração/)
-  })
-
-  it('aceita tempo igual à duração', () => {
-    const result = parseSitePackageLLMResponse(
-      llmResponse({ keyPoints: points([...FIVE.slice(0, 4), '01:00:00']) }),
-      duration
-    )
-    expect(result.keyPoints[4].time).toBe(3600)
-  })
-
-  it('rejeita tempo em formato inválido', () => {
-    expect(() =>
-      parseSitePackageLLMResponse(
-        llmResponse({ keyPoints: points([...FIVE.slice(0, 4), '40 min']) }),
-        duration
-      )
-    ).toThrow(/HH:MM:SS/)
+  it('rejeita o formato antigo com tempo', () => {
+    const old = points(5).map((text, i) => ({ time: `00:0${i}:00`, text }))
+    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: old }))).toThrow(ZodError)
   })
 
   it.each(['summary', 'guestsText'])('rejeita %s vazio', (field) => {
-    expect(() => parseSitePackageLLMResponse(llmResponse({ [field]: '   ' }), duration)).toThrow(ZodError)
+    expect(() => parseSitePackageLLMResponse(llmResponse({ [field]: '   ' }))).toThrow(ZodError)
   })
 
-  it('rejeita texto de ponto vazio', () => {
-    const kp = points(FIVE)
-    kp[2].text = ''
-    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: kp }), duration)).toThrow(ZodError)
+  it('rejeita ponto vazio', () => {
+    const kp = points(5)
+    kp[2] = '  '
+    expect(() => parseSitePackageLLMResponse(llmResponse({ keyPoints: kp }))).toThrow(ZodError)
   })
 
   it('rejeita campo ausente', () => {
-    expect(() =>
-      parseSitePackageLLMResponse({ summary: 'x', keyPoints: points(FIVE) }, duration)
-    ).toThrow(ZodError)
+    expect(() => parseSitePackageLLMResponse({ summary: 'x', keyPoints: points(5) })).toThrow(ZodError)
   })
 })
 
-describe('SitePackageSchema', () => {
+describe('SitePackageContentSchema (gravação)', () => {
+  it('aplica o contrato com o site: 5 a 7 frases de até 160 caracteres', () => {
+    const base = { summary: 'Resumo', guestsText: 'Conv' }
+    expect(SitePackageContentSchema.safeParse({ ...base, keyPoints: points(5) }).success).toBe(true)
+    expect(
+      SitePackageContentSchema.safeParse({ ...base, keyPoints: [...points(4), 'x'.repeat(161)] }).success
+    ).toBe(false)
+  })
+})
+
+describe('SitePackageSchema (leitura)', () => {
   const base = {
     status: 'draft',
     summary: 'Resumo',
-    keyPoints: [60, 120, 180, 240, 300].map((time) => ({ time, text: 'Ponto' })),
+    keyPoints: points(5),
     guestsText: 'Convidados',
     generatedAt: timestamp,
   }
@@ -155,52 +112,61 @@ describe('SitePackageSchema', () => {
     expect(SitePackageSchema.safeParse(rest).success).toBe(false)
   })
 
-  it('rejeita tempo negativo', () => {
-    const keyPoints = [...base.keyPoints]
-    keyPoints[0] = { time: -1, text: 'Ponto' }
-    expect(SitePackageSchema.safeParse({ ...base, keyPoints }).success).toBe(false)
+  it('converte o formato antigo { time, text } para o texto', () => {
+    const keyPoints = [60, 120, 180, 240, 300].map((time, i) => ({ time, text: `Ponto ${i + 1}` }))
+    const parsed = SitePackageSchema.parse({ ...base, keyPoints })
+    expect(parsed.keyPoints).toEqual(points(5))
+  })
+
+  it('lê ponto gravado acima de 160 caracteres (o editor aponta)', () => {
+    const keyPoints = [...points(4), 'x'.repeat(200)]
+    expect(SitePackageSchema.safeParse({ ...base, keyPoints }).success).toBe(true)
+  })
+
+  it('rejeita ponto vazio ou fora de 5 a 7', () => {
+    expect(SitePackageSchema.safeParse({ ...base, keyPoints: [...points(4), ''] }).success).toBe(false)
+    expect(SitePackageSchema.safeParse({ ...base, keyPoints: points(4) }).success).toBe(false)
   })
 })
 
-describe('sitePackageEditSchema (story 33.5)', () => {
-  const content = (times: number[], overrides: Record<string, unknown> = {}) => ({
+describe('SitePackageEditSchema (story 33.5)', () => {
+  const content = (keyPoints: string[], overrides: Record<string, unknown> = {}) => ({
     summary: 'Resumo',
-    keyPoints: times.map((time, i) => ({ time, text: `Ponto ${i + 1}` })),
+    keyPoints,
     guestsText: 'Convidados',
     ...overrides,
   })
 
-  it('aceita o pacote válido e ordena os pontos pelo minuto', () => {
-    const parsed = sitePackageEditSchema(3600).parse(content([600, 60, 1800, 1200, 2400]))
-    expect(parsed.keyPoints.map((p) => p.time)).toEqual([60, 600, 1200, 1800, 2400])
+  it('aceita o pacote válido e mantém a ordem dos pontos', () => {
+    const parsed = SitePackageEditSchema.parse(content(['E', 'D', 'C', 'B', ' A ']))
+    expect(parsed.keyPoints).toEqual(['E', 'D', 'C', 'B', 'A'])
   })
 
-  it('aponta o minuto fora da duração', () => {
-    const result = sitePackageEditSchema(3600).safeParse(content([60, 600, 1200, 1800, 3601]))
+  it('aponta o ponto acima de 160 caracteres', () => {
+    const result = SitePackageEditSchema.safeParse(content([...points(4), 'x'.repeat(161)]))
     expect(result.success).toBe(false)
-    expect(result.error?.issues[0].path).toEqual(['keyPoints', 4, 'time'])
+    expect(result.error?.issues[0].path).toEqual(['keyPoints', 4])
   })
 
   it('rejeita 4 pontos e parte vazia', () => {
-    expect(sitePackageEditSchema(3600).safeParse(content([60, 600, 1200, 1800])).success).toBe(false)
-    expect(sitePackageEditSchema(3600).safeParse(content([60, 600, 1200, 1800, 2400], { summary: '  ' })).success).toBe(false)
+    expect(SitePackageEditSchema.safeParse(content(points(4))).success).toBe(false)
+    expect(SitePackageEditSchema.safeParse(content(points(5), { summary: '  ' })).success).toBe(false)
   })
 
   it('rejeita texto acima do limite', () => {
     const huge = 'x'.repeat(SITE_PACKAGE_MAX_TEXT_LENGTH + 1)
-    expect(sitePackageEditSchema(3600).safeParse(content([60, 600, 1200, 1800, 2400], { guestsText: huge })).success).toBe(false)
+    expect(SitePackageEditSchema.safeParse(content(points(5), { guestsText: huge })).success).toBe(false)
   })
 })
 
-describe('limite de tamanho só na edição', () => {
+describe('limite de tamanho do resumo e dos convidados só na edição', () => {
   const huge = 'x'.repeat(SITE_PACKAGE_MAX_TEXT_LENGTH + 1)
-  const keyPoints = [60, 120, 180, 240, 300].map((time) => ({ time, text: 'P' }))
 
   it('a leitura do pacote gravado aceita texto acima do limite', () => {
     const parsed = SitePackageSchema.safeParse({
       status: 'draft',
       summary: huge,
-      keyPoints,
+      keyPoints: points(5),
       guestsText: 'Conv',
       generatedAt: timestamp,
     })
@@ -208,26 +174,28 @@ describe('limite de tamanho só na edição', () => {
   })
 
   it('a saída do LLM aceita texto acima do limite', () => {
-    expect(() => parseSitePackageLLMResponse(llmResponse({ summary: huge }), 3600)).not.toThrow()
+    expect(() => parseSitePackageLLMResponse(llmResponse({ summary: huge }))).not.toThrow()
   })
 
   it('o PATCH rejeita texto acima do limite', () => {
-    expect(sitePackagePatchSchema(3600).safeParse({ summary: huge }).success).toBe(false)
+    expect(SitePackagePatchSchema.safeParse({ summary: huge }).success).toBe(false)
   })
 })
 
-describe('sitePackagePatchSchema (story 33.5)', () => {
+describe('SitePackagePatchSchema (story 33.5)', () => {
   it('aceita subconjunto das três partes', () => {
-    expect(sitePackagePatchSchema(3600).parse({ summary: 'Novo' })).toEqual({ summary: 'Novo' })
+    expect(SitePackagePatchSchema.parse({ summary: 'Novo' })).toEqual({ summary: 'Novo' })
   })
 
   it('rejeita campo fora das três partes', () => {
-    expect(sitePackagePatchSchema(3600).safeParse({ summary: 'Novo', status: 'reviewed' }).success).toBe(false)
+    expect(SitePackagePatchSchema.safeParse({ summary: 'Novo', status: 'reviewed' }).success).toBe(false)
   })
 
-  it('confere a duração dos pontos', () => {
-    const keyPoints = [60, 120, 180, 240, 4000].map((time) => ({ time, text: 'P' }))
-    expect(sitePackagePatchSchema(3600).safeParse({ keyPoints }).success).toBe(false)
+  it('confere os pontos: frases de até 160 caracteres, sem tempo', () => {
+    expect(SitePackagePatchSchema.safeParse({ keyPoints: points(5) }).success).toBe(true)
+    expect(SitePackagePatchSchema.safeParse({ keyPoints: [...points(4), 'x'.repeat(161)] }).success).toBe(false)
+    const old = points(5).map((text, i) => ({ time: i, text }))
+    expect(SitePackagePatchSchema.safeParse({ keyPoints: old }).success).toBe(false)
   })
 })
 

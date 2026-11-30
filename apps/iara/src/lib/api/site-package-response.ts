@@ -18,7 +18,7 @@ export function serializeSitePackage(pkg: SitePackage) {
 
 /**
  * 400 de validação do conteúdo, com cada problema e o caminho do campo
- * (ex.: `keyPoints.4.time`), para a tela apontar o campo.
+ * (ex.: `keyPoints.4`), para a tela apontar o campo.
  */
 export function sitePackageValidationResponse(error: z.ZodError): NextResponse {
   const issues = error.issues.map((issue) => ({

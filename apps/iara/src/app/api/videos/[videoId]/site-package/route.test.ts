@@ -46,7 +46,7 @@ const validSession = {
 const ctx = { params: Promise.resolve({ videoId: 'video-1' }) }
 const req = () => new Request('http://localhost/api/videos/video-1/site-package')
 const ts = (iso: string) => ({ toDate: () => new Date(iso) })
-const keyPoints = [60, 120, 180, 240, 300].map((time) => ({ time, text: 'Ponto' }))
+const keyPoints = ['Ponto 1', 'Ponto 2', 'Ponto 3', 'Ponto 4', 'Ponto 5']
 
 describe('GET /api/videos/[videoId]/site-package', () => {
   beforeEach(() => {
@@ -131,30 +131,30 @@ describe('PATCH /api/videos/[videoId]/site-package (story 33.5)', () => {
     expect(mockPatchSitePackageFields).not.toHaveBeenCalled()
   })
 
-  it('guarda as três partes, com os pontos ordenados pelo minuto', async () => {
-    const unordered = [300, 60, 240, 120, 180].map((time) => ({ time, text: `P${time}` }))
-    const res = await PATCH(patchReq({ summary: 'Resumo novo', keyPoints: unordered, guestsText: 'Conv' }), ctx)
+  it('guarda as três partes, com os pontos na ordem enviada', async () => {
+    const ordered = ['P5', 'P1', 'P4', 'P2', 'P3']
+    const res = await PATCH(patchReq({ summary: 'Resumo novo', keyPoints: ordered, guestsText: 'Conv' }), ctx)
     expect(res.status).toBe(200)
     expect(mockGetVideoAdmin).toHaveBeenCalledWith('pptnc', 'video-1')
     const [videoId, fields] = mockPatchSitePackageFields.mock.calls[0]
     expect(videoId).toBe('video-1')
     expect(fields.summary).toBe('Resumo novo')
     expect(fields.guestsText).toBe('Conv')
-    expect(fields.keyPoints.map((p: { time: number }) => p.time)).toEqual([60, 120, 180, 240, 300])
+    expect(fields.keyPoints).toEqual(ordered)
   })
 
-  it('400 com o campo apontado quando o minuto passa da duração', async () => {
-    const bad = [60, 120, 180, 240, 3601].map((time) => ({ time, text: 'P' }))
+  it('400 com o campo apontado quando o ponto passa de 160 caracteres', async () => {
+    const bad = ['P', 'P', 'P', 'P', 'x'.repeat(161)]
     const res = await PATCH(patchReq({ keyPoints: bad }), ctx)
     expect(res.status).toBe(400)
     const body = await res.json()
     expect(body.error.code).toBe('VALIDATION_ERROR')
-    expect(body.error.issues).toEqual([{ path: 'keyPoints.4.time', message: 'Minuto fora da duração do episódio' }])
+    expect(body.error.issues).toEqual([{ path: 'keyPoints.4', message: 'Ponto acima de 160 caracteres' }])
     expect(mockPatchSitePackageFields).not.toHaveBeenCalled()
   })
 
   it('400 para 4 pontos, parte vazia, campo desconhecido e corpo inválido', async () => {
-    const four = [60, 120, 180, 240].map((time) => ({ time, text: 'P' }))
+    const four = ['P', 'P', 'P', 'P']
     expect((await PATCH(patchReq({ keyPoints: four }), ctx)).status).toBe(400)
     expect((await PATCH(patchReq({ summary: '   ' }), ctx)).status).toBe(400)
     expect((await PATCH(patchReq({ status: 'reviewed' }), ctx)).status).toBe(400)

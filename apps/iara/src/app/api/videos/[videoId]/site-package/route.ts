@@ -6,8 +6,8 @@
  *
  * PATCH: guarda edições de um Rascunho (guarda automática da tela). Aceita
  * qualquer subconjunto de `summary`, `keyPoints` e `guestsText`, com as regras
- * do schema e o minuto dentro da duração; os pontos são gravados ordenados pelo
- * minuto. Não muda o estado. Pacote Revisado responde 409: a alteração do
+ * do schema (pontos: frases de até 160 caracteres, na ordem enviada; sem tempo
+ * desde 30/11/2026). Não muda o estado. Pacote Revisado responde 409: a alteração do
  * Revisado só entra pelo "Salvar revisão" (`./review`).
  */
 
@@ -28,7 +28,7 @@ import {
 } from '@/lib/firebase/site-package-admin'
 import { getVideoAdmin } from '@/lib/firebase/videos-admin'
 import { log } from '@/lib/logger'
-import { sitePackagePatchSchema } from '@/lib/schemas/site-package'
+import { SitePackagePatchSchema } from '@/lib/schemas/site-package'
 
 export const runtime = 'nodejs'
 
@@ -82,7 +82,7 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Ne
       return notFoundResponse('Video')
     }
 
-    const parsed = sitePackagePatchSchema(video.duration ?? 0).safeParse(body)
+    const parsed = SitePackagePatchSchema.safeParse(body)
     if (!parsed.success) {
       return sitePackageValidationResponse(parsed.error)
     }

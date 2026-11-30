@@ -13,6 +13,13 @@ import { runAsyncJob } from '@/lib/jobs/run-async-job'
 import { log } from '@/lib/logger'
 import { SITE_TOPIC_INTRO_MAX_LENGTH } from '@/lib/schemas/site-package'
 import type { NotifySiteResult } from '@/lib/site/notify-site'
+import {
+  canAutoStartSiteGeneration,
+  getRunningSiteGeneration,
+  getSiteGenerationFailure,
+  runSiteGeneration,
+  topicGenerationKey,
+} from '@/lib/site/site-generation-registry'
 
 import { RegenerateDialog } from './regenerate-dialog'
 import { notifyErrorMessage } from './site-package-editor'
@@ -34,6 +41,15 @@ interface SiteTopicEditorProps {
    * confirmação.
    */
   onDirtyChange?: (dirty: boolean, flush?: () => Promise<void>) => void
+}
+
+type TopicGenerationResult = { text: string; siteNotify?: NotifySiteResult }
+
+/** Resultado da geração de um tema no registro: o job e a releitura da lista. */
+interface TopicGenerationOutcome {
+  result: TopicGenerationResult | null
+  /** Falha ao reler a lista depois do job (a introdução já está gravada). */
+  refreshError?: unknown
 }
 
 /** Debounce da guarda automática do Rascunho (mesmo dos episódios). */
@@ -80,7 +96,10 @@ function introVersion(intro: SiteTopicIntroView | null): string {
  * Área de trabalho de um tema na aba Site (Epic 33, story 33.10; wireframe,
  * tela 5): a introdução do tema, com os mesmos estados do texto do episódio.
  *
- * - Novo: "Gerar".
+ * - Novo: a geração começa sozinha ao abrir o tema (decisão do Wellington de
+ *   30/11/2026: "A mesma observação vale para Temas."), uma vez por tema na
+ *   sessão: não dispara de novo com o job rodando nem depois de um erro (fica
+ *   o erro com "Tentar novamente").
  * - Rascunho e Revisado: "Regerar" (com confirmação) e "Salvar revisão" no
  *   cabeçalho; a introdução editável.
  * - Rascunho: a edição válida é guardada automaticamente (decisão do
@@ -94,10 +113,15 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
   const intro = topic.siteIntro
 
   const [isGenerating, setIsGenerating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  // Tema Novo cuja última geração falhou nesta sessão: abre já com o erro.
+  const [error, setError] = useState<string | null>(() =>
+    intro ? null : getSiteGenerationFailure(topicGenerationKey(topic.id)) ?? null
+  )
   // Depois que o job terminou, a introdução já está gravada: falha daqui em
   // diante é de leitura, e "Tentar novamente" só relê.
-  const [failedAction, setFailedAction] = useState<'generate' | 'load' | null>(null)
+  const [failedAction, setFailedAction] = useState<'generate' | 'load' | null>(() =>
+    !intro && getSiteGenerationFailure(topicGenerationKey(topic.id)) ? 'generate' : null
+  )
   const [isReviewing, setIsReviewing] = useState(false)
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [notify, setNotify] = useState<SiteNotifyState>({ status: 'idle' })
@@ -184,6 +208,13 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => abortRef.current?.abort(), [])
 
+  const onRefreshRef = useRef(onRefresh)
+  useEffect(() => {
+    onRefreshRef.current = onRefresh
+  }, [onRefresh])
+
+  const generationKey = topicGenerationKey(topic.id)
+
   const reload = useCallback(async () => {
     setError(null)
     setFailedAction(null)
@@ -195,40 +226,92 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
     }
   }, [onRefresh])
 
-  const generate = useCallback(async () => {
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
+  /**
+   * Acompanha uma geração (iniciada agora ou já em andamento no registro) até
+   * o fim. Se o componente sair antes, o job e a releitura da lista seguem; só
+   * o resultado deixa de ir para a tela.
+   */
+  const follow = useCallback(async (promise: Promise<TopicGenerationOutcome>, controller: AbortController) => {
     setError(null)
     setFailedAction(null)
     setReviewError(null)
-    setNotify({ status: 'idle' })
     setIsGenerating(true)
-
-    let jobDone = false
     try {
-      const result = await runAsyncJob<{ text: string; siteNotify?: NotifySiteResult } | null>({
-        url: `${topicPath(topic.id)}/generate`,
-        signal: controller.signal,
-      })
-      jobDone = true
+      const outcome = await promise
       if (controller.signal.aborted) return
       // Regerar um Revisado avisa o site: o resultado vem no job.
-      if (result?.siteNotify) {
-        setNotify(toNotifyState(result.siteNotify, 'regenerate'))
+      if (outcome.result?.siteNotify) {
+        setNotify(toNotifyState(outcome.result.siteNotify, 'regenerate'))
       }
-      await onRefresh()
+      // Depois que o job terminou, a introdução já está gravada: falha na
+      // releitura é de leitura, e "Tentar novamente" só relê.
+      if (outcome.refreshError) {
+        setFailedAction('load')
+        setError(outcome.refreshError instanceof Error ? outcome.refreshError.message : 'Erro desconhecido')
+      }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return
       if (controller.signal.aborted) return
-      log('ERROR', 'Failed to generate topic intro', { topicId: topic.id, error: err, jobDone })
-      setFailedAction(jobDone ? 'load' : 'generate')
+      log('ERROR', 'Failed to generate topic intro', { topicId: topic.id, error: err })
+      setFailedAction('generate')
       setError(err instanceof Error ? err.message : 'Erro desconhecido')
     } finally {
       if (!controller.signal.aborted) setIsGenerating(false)
     }
-  }, [topic.id, onRefresh])
+  }, [topic.id])
+
+  const generate = useCallback(async () => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    setNotify({ status: 'idle' })
+
+    // No máximo uma geração por tema: se já houver uma rodando, segue ela. O
+    // job não leva o `signal` do componente; a releitura da lista vai junto,
+    // para o selo e o texto chegarem mesmo que o produtor troque de tema.
+    const promise = runSiteGeneration<TopicGenerationOutcome>(generationKey, async () => {
+      const result = await runAsyncJob<TopicGenerationResult | null>({ url: `${topicPath(topic.id)}/generate` })
+      let refreshError: unknown
+      try {
+        await onRefreshRef.current()
+      } catch (err) {
+        refreshError = err ?? new Error('Falha ao reler os temas')
+      }
+      return { result, refreshError }
+    })
+    await follow(promise, controller)
+  }, [topic.id, generationKey, follow])
+
+  // Ao abrir o tema (o editor é remontado a cada troca, `key`): acompanha a
+  // geração em andamento; sem introdução, mostra o erro da última geração ou
+  // gera automaticamente (decisão de 30/11/2026), uma vez por tema na sessão.
+  // O efeito duplo do StrictMode cai no "em andamento" na segunda passada.
+  const hasIntro = !!intro
+  useEffect(() => {
+    const running = getRunningSiteGeneration<TopicGenerationOutcome>(generationKey)
+    if (running) {
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
+      void follow(running, controller)
+      return
+    }
+    if (hasIntro) return
+    const failure = getSiteGenerationFailure(generationKey)
+    if (failure) {
+      setFailedAction('generate')
+      setError(failure)
+      return
+    }
+    if (canAutoStartSiteGeneration(generationKey)) {
+      void generate()
+    } else {
+      // Já gerado nesta sessão, mas a lista ainda não traz a introdução: relê.
+      void reload()
+    }
+    // Só na abertura do tema.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const handleRetry = () => {
     if (failedAction === 'load') {
@@ -310,6 +393,11 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
   }
 
   const busy = isGenerating || isReviewing || isFlushing
+  // Entre a abertura e o efeito que dispara a geração automática, já mostra o
+  // andamento (sem piscar o estado vazio).
+  const showGenerating =
+    isGenerating ||
+    (!intro && !error && (!!getRunningSiteGeneration(generationKey) || canAutoStartSiteGeneration(generationKey)))
 
   return (
     <div data-testid="site-topic-editor" className="flex h-full flex-col">
@@ -333,7 +421,7 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
-        {isGenerating ? (
+        {showGenerating ? (
           <div data-testid="site-topic-generating" className="flex h-full flex-col items-center justify-center gap-3">
             <Loader2 className="size-8 animate-spin text-primary" />
             <p className="text-sm text-muted-foreground">Gerando a introdução do tema…</p>
@@ -351,10 +439,9 @@ export function SiteTopicEditor({ topic, onRefresh, onIntroSaved, onDirtyChange 
             ) : (
               <>
                 <p className="text-sm text-muted-foreground">Este tema ainda não tem introdução para o site.</p>
+                {/* Só quando a geração automática não se aplica (já gerado nesta
+                    sessão e a lista ainda sem a introdução). */}
                 <Button onClick={generate}>Gerar</Button>
-                <p className="text-xs text-muted-foreground">
-                  Gera a introdução do tema a partir dos títulos dos episódios.
-                </p>
               </>
             )}
           </div>

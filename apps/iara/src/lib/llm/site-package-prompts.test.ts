@@ -63,7 +63,9 @@ describe('buildSitePackageSystemPrompt', () => {
     expect(prompt).toContain(SITE_PACKAGE_JSON_SCHEMA)
     expect(SITE_PACKAGE_JSON_SCHEMA).toContain('"summary"')
     expect(SITE_PACKAGE_JSON_SCHEMA).toContain('"keyPoints"')
-    expect(SITE_PACKAGE_JSON_SCHEMA).toContain('"time": "HH:MM:SS"')
+    // 30/11/2026: pontos como lista de frases, sem tempo.
+    expect(SITE_PACKAGE_JSON_SCHEMA).toContain('"Frase do ponto principal"')
+    expect(SITE_PACKAGE_JSON_SCHEMA).not.toContain('time')
     expect(SITE_PACKAGE_JSON_SCHEMA).toContain('"guestsText"')
   })
 
@@ -81,6 +83,10 @@ describe('buildSitePackageUserPrompt', () => {
     expect(prompt).toContain('**Convidados:** Ana Souza (CTO, Acme); Bruno Lima')
     expect(prompt).toContain('**Duração:** 01:12:30')
     expect(prompt).not.toContain('linkedin')
+  })
+
+  it('sem duração, omite a linha da duração (não é mais pré-requisito)', () => {
+    expect(buildSitePackageUserPrompt({ ...video, duration: 0 } as Video)).not.toContain('**Duração:**')
   })
 
   it('indica quando não há convidados', () => {

@@ -63,7 +63,7 @@ const req = (body: unknown) =>
     body: typeof body === 'string' ? body : JSON.stringify(body),
   })
 const ts = (iso: string) => ({ toDate: () => new Date(iso) })
-const points = (times: number[]) => times.map((time) => ({ time, text: `Ponto ${time}` }))
+const points = (ids: number[]) => ids.map((id) => `Ponto ${id}`)
 const content = (overrides: Record<string, unknown> = {}) => ({
   summary: 'Resumo',
   keyPoints: points([300, 60, 240, 120, 180]),
@@ -97,14 +97,14 @@ describe('POST /api/videos/[videoId]/site-package/review', () => {
     expect(mockNotifySite).not.toHaveBeenCalled()
   })
 
-  it('grava como Revisado (pontos ordenados) e só então avisa o site', async () => {
+  it('grava como Revisado (pontos na ordem enviada) e só então avisa o site', async () => {
     const res = await POST(req(content()), ctx)
     expect(res.status).toBe(200)
 
     expect(calls).toEqual(['save', 'notify'])
     const [videoId, saved] = mockMarkSitePackageReviewed.mock.calls[0]
     expect(videoId).toBe('video-1')
-    expect(saved.keyPoints.map((p: { time: number }) => p.time)).toEqual([60, 120, 180, 240, 300])
+    expect(saved.keyPoints).toEqual(points([300, 60, 240, 120, 180]))
     expect(mockNotifySite).toHaveBeenCalledWith({ type: 'episode', videoId: 'video-1' })
 
     const body = await res.json()
@@ -138,8 +138,8 @@ describe('POST /api/videos/[videoId]/site-package/review', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
 
-    const out = await POST(req(content({ keyPoints: points([60, 120, 180, 240, 3601]) })), ctx)
-    expect((await out.json()).error.issues[0].path).toBe('keyPoints.4.time')
+    const out = await POST(req(content({ keyPoints: [...points([60, 120, 180, 240]), 'x'.repeat(161)] })), ctx)
+    expect((await out.json()).error.issues[0].path).toBe('keyPoints.4')
 
     expect((await POST(req(content({ guestsText: '' })), ctx)).status).toBe(400)
     expect((await POST(req('x'), ctx)).status).toBe(400)

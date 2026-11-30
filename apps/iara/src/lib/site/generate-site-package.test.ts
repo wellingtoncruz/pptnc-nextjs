@@ -31,9 +31,10 @@ import type { Video } from '@/types/video'
 
 import { finalizeSitePackageResponse, prepareSitePackageGeneration } from './generate-site-package'
 
-const SRT = '1\n00:00:01,000 --> 00:00:05,000\nOlá\n'
-/** O texto do site recebe a transcrição compactada em blocos de 30 s (decisão de 30/11). */
-const COMPACT = '[00:00:01] Olá'
+const SRT = '1\n00:00:01,000 --> 00:00:05,000\nOlá do SRT\n'
+const TXT = 'Olá do TXT,\ncom quebra\n\n  e espaços.'
+/** O texto do site recebe a transcrição em texto puro, sem tempos (decisão de 30/11). */
+const PLAIN = 'Olá do TXT, com quebra e espaços.'
 
 const episode = {
   id: 'video-1',
@@ -42,6 +43,7 @@ const episode = {
   videoType: 'episode',
   duration: 3600,
   transcriptionSRT: SRT,
+  transcriptionTXT: TXT,
   guests: [{ name: 'Ana', role: 'CTO', company: 'Acme' }],
 } as unknown as Video
 
@@ -58,15 +60,12 @@ const podcast = {
 
 const llmData = {
   summary: 'Resumo do episódio.',
-  keyPoints: ['00:01:00', '00:10:00', '00:20:00', '00:30:00', '00:40:00'].map((time, i) => ({
-    time,
-    text: `Ponto ${i + 1}`,
-  })),
+  keyPoints: [1, 2, 3, 4, 5].map((i) => ` Ponto ${i} `),
   guestsText: 'Ana é CTO da Acme.',
 }
 const content = {
   summary: 'Resumo do episódio.',
-  keyPoints: [60, 600, 1200, 1800, 2400].map((time, i) => ({ time, text: `Ponto ${i + 1}` })),
+  keyPoints: [1, 2, 3, 4, 5].map((i) => `Ponto ${i}`),
   guestsText: 'Ana é CTO da Acme.',
 }
 const usage = { promptTokens: 10, completionTokens: 20, totalTokens: 30 }
@@ -94,9 +93,8 @@ describe('prepareSitePackageGeneration', () => {
   describe('pré-requisitos (sem chamar o LLM)', () => {
     it.each([
       ['corte', { ...episode, videoType: 'cut' }, podcast, 'INVALID_VIDEO_TYPE'],
-      ['sem SRT', { ...episode, transcriptionSRT: undefined }, podcast, 'MISSING_TRANSCRIPTION'],
-      ['SRT em branco', { ...episode, transcriptionSRT: '  ' }, podcast, 'MISSING_TRANSCRIPTION'],
-      ['sem duração', { ...episode, duration: 0 }, podcast, 'MISSING_DURATION'],
+      ['sem TXT e sem SRT', { ...episode, transcriptionTXT: undefined, transcriptionSRT: undefined }, podcast, 'MISSING_TRANSCRIPTION'],
+      ['TXT e SRT em branco', { ...episode, transcriptionTXT: ' \n ', transcriptionSRT: '  ' }, podcast, 'MISSING_TRANSCRIPTION'],
       ['sem prompt', episode, { ...podcast, prompts: {} }, 'MISSING_PROMPT'],
     ])('%s → %s', (_label, video, pod, code) => {
       const preparation = prepare(video as Video, pod as Podcast)
@@ -105,7 +103,7 @@ describe('prepareSitePackageGeneration', () => {
     })
 
     it('mensagem "Episódio sem transcrição"', () => {
-      expect(prepare({ ...episode, transcriptionSRT: undefined } as Video)).toEqual({
+      expect(prepare({ ...episode, transcriptionTXT: '', transcriptionSRT: undefined } as Video)).toEqual({
         ok: false,
         code: 'MISSING_TRANSCRIPTION',
         message: 'Episódio sem transcrição',
@@ -113,12 +111,12 @@ describe('prepareSitePackageGeneration', () => {
     })
   })
 
-  it('chama o LLM pela fila, com a transcrição compactada anexada, prompt interpolado, llmConfig e temperatura 0,3', async () => {
+  it('chama o LLM pela fila, com a transcrição em texto puro anexada, prompt interpolado, llmConfig e temperatura 0,3', async () => {
     await prepared().generate({ save: 'none' })
 
     expect(mockEnqueue).toHaveBeenCalledTimes(1)
-    // 30/11: a transcrição compactada em blocos de 30 s substitui o SRT cru (só no texto do site).
-    expect(mockCreateTranscriptionFile).toHaveBeenCalledWith(COMPACT, 'site-package')
+    // 30/11: texto puro (TXT normalizado), sem marcações de tempo (só no texto do site).
+    expect(mockCreateTranscriptionFile).toHaveBeenCalledWith(PLAIN, 'site-package')
     const [systemPrompt, userPrompt, , attachment, debugContext, model, provider, , temperature] =
       mockCallGenAI.mock.calls[0]
     expect(systemPrompt).toContain('Seu papel: Redator')
@@ -217,7 +215,7 @@ describe('lote assíncrono: request e finalize (story 33.7, 30/11)', () => {
     expect(preparation.request).toEqual({
       systemPrompt,
       userPrompt,
-      attachment: { mimeType: 'text/plain', content: COMPACT },
+      attachment: { mimeType: 'text/plain', content: PLAIN },
       provider,
       model,
       temperature,
@@ -288,16 +286,21 @@ describe('lote assíncrono: request e finalize (story 33.7, 30/11)', () => {
     expect(half.failedCall?.estimatedCostUsd).toBeCloseTo((full.failedCall?.estimatedCostUsd ?? 0) / 2, 10)
   })
 
-  it('formato não reconhecido (compactada vazia, SRT não vazio): envia o SRT cru, como antes', () => {
-    const vtt = 'WEBVTT\n\n00:01.000 --> 00:04.000\nOlá\n'
-    const preparation = prepare({ ...episode, transcriptionSRT: vtt } as Video, claudePodcast)
+  it('sem TXT: o texto puro sai do SRT, sem índices nem tempos', () => {
+    const preparation = prepare({ ...episode, transcriptionTXT: '  ' } as Video, claudePodcast)
     if (!preparation.ok) throw new Error('should be ok')
-    expect(preparation.request.attachment).toEqual({ mimeType: 'text/plain', content: vtt })
+    expect(preparation.request.attachment).toEqual({ mimeType: 'text/plain', content: 'Olá do SRT' })
   })
 
-  it('finalizeSitePackageResponse depende só de id, duração e modelo do custo (sem prompt nem transcrição)', async () => {
+  it('sem duração: gera assim mesmo (a duração não é mais pré-requisito) e o prompt não traz a linha da duração', () => {
+    const preparation = prepare({ ...episode, duration: 0 } as Video, claudePodcast)
+    if (!preparation.ok) throw new Error('should be ok')
+    expect(preparation.request.userPrompt).not.toContain('**Duração:**')
+  })
+
+  it('finalizeSitePackageResponse depende só de id e modelo do custo (sem prompt nem transcrição)', async () => {
     const result = await finalizeSitePackageResponse(
-      { videoId: 'video-9', duration: 3600, costModel: 'claude-sonnet-5-5' },
+      { videoId: 'video-9', costModel: 'claude-sonnet-5-5' },
       { text: JSON.stringify(llmData) },
       usage,
       { save: 'if-absent' }
@@ -306,10 +309,10 @@ describe('lote assíncrono: request e finalize (story 33.7, 30/11)', () => {
     expect(mockSaveGeneratedSitePackageIfAbsent).toHaveBeenCalledWith('video-9', content)
   })
 
-  it('finalizeSitePackageResponse: minuto fora da duração relida é INVALID_RESPONSE', async () => {
+  it('finalizeSitePackageResponse: ponto acima de 160 caracteres é INVALID_RESPONSE', async () => {
     const error = await finalizeSitePackageResponse(
-      { videoId: 'video-9', duration: 1000, costModel: 'claude-sonnet-5-5' },
-      { data: llmData },
+      { videoId: 'video-9', costModel: 'claude-sonnet-5-5' },
+      { data: { ...llmData, keyPoints: [...llmData.keyPoints.slice(0, 4), 'x'.repeat(161)] } },
       usage,
       { save: 'if-absent', costFactor: 0.5 }
     ).catch((e: unknown) => e)

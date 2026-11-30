@@ -8,24 +8,26 @@ import type { Video } from '@/types/video'
  * Padrão de `newsletter-prompts.ts`: persona `writer`, `description` e
  * `expectedOutput` do prompt em Configurações (`prompts.site.site_package`),
  * formato JSON fixo no código. Os dados do episódio vão no prompt do usuário e
- * a transcrição vai como anexo (`generate-site-package.ts`). Desde 30/11/2026 o
- * anexo é a transcrição compactada em blocos de 30 s (`[HH:MM:SS] texto…`,
- * `src/lib/site/compact-transcript.ts`), não mais o SRT cru.
+ * a transcrição vai como anexo (`generate-site-package.ts`). Desde 30/11/2026
+ * (decisão do Wellington: "Vamos trabalhar com o texto puro de payload para o
+ * modelo, não é necessário marcações de tempo") o anexo é a transcrição em texto
+ * puro (`src/lib/site/plain-transcript.ts`) e os pontos principais voltam como
+ * lista de frases, sem tempo.
  */
 
-/** Temperatura explícita: tarefa extrativa (tempos copiados da transcrição), como capítulos. */
+/** Temperatura explícita (montagem dos prompts do site, `epic-33-prompts-do-site.md`). */
 export const SITE_PACKAGE_TEMPERATURE = 0.3
 
 /**
  * Formato JSON fixo incluído no system prompt.
- * O `time` de cada ponto vem como texto `HH:MM:SS`; o código converte.
+ * `keyPoints` é uma lista de frases, sem tempo (contrato com o site, 30/11/2026).
  */
 export const SITE_PACKAGE_JSON_SCHEMA = `Retorne sua resposta exclusivamente como JSON no seguinte formato:
 
 {
   "summary": "Resumo do episódio",
   "keyPoints": [
-    { "time": "HH:MM:SS", "text": "Frase do ponto principal" }
+    "Frase do ponto principal"
   ],
   "guestsText": "Texto sobre os convidados"
 }`
@@ -75,7 +77,7 @@ ${promptConfig.expectedOutput}
 ${SITE_PACKAGE_JSON_SCHEMA}`
 }
 
-/** Segundos → `HH:MM:SS`, o mesmo formato dos tempos do SRT. */
+/** Segundos → `HH:MM:SS`. */
 export function formatDurationHMS(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds))
   const h = Math.floor(seconds / 3600)
@@ -90,16 +92,23 @@ function formatGuest(guest: NonNullable<Video['guests']>[number]): string {
 }
 
 /**
- * User prompt com os dados do episódio: título, descrição, convidados e duração.
+ * User prompt com os dados do episódio: título, descrição, convidados e duração
+ * (a linha da duração só entra quando o episódio tem duração: desde 30/11/2026
+ * ela não é mais pré-requisito da geração).
  */
 export function buildSitePackageUserPrompt(video: Video): string {
   const guests = (video.guests ?? []).filter((g) => g.name && g.name.trim() !== '')
   const guestsText = guests.length > 0 ? guests.map(formatGuest).join('; ') : 'Nenhum convidado informado'
 
-  return `**Título:** ${video.title}
-**Descrição:** ${video.description || ''}
-**Convidados:** ${guestsText}
-**Duração:** ${formatDurationHMS(video.duration ?? 0)}`
+  const lines = [
+    `**Título:** ${video.title}`,
+    `**Descrição:** ${video.description || ''}`,
+    `**Convidados:** ${guestsText}`,
+  ]
+  if (video.duration && video.duration > 0) {
+    lines.push(`**Duração:** ${formatDurationHMS(video.duration)}`)
+  }
+  return lines.join('\n')
 }
 
 // ---------------------------------------------------------------------------

@@ -39,7 +39,7 @@ import {
 } from './site-package-admin'
 
 const timestamp = { toDate: () => new Date('2026-11-28T10:00:00Z') }
-const keyPoints = [60, 120, 180, 240, 300].map((time, i) => ({ time, text: `Ponto ${i + 1}` }))
+const keyPoints = ['Ponto 1', 'Ponto 2', 'Ponto 3', 'Ponto 4', 'Ponto 5']
 const content = { summary: 'Resumo', keyPoints, guestsText: 'Convidados' }
 
 describe('getSitePackage', () => {

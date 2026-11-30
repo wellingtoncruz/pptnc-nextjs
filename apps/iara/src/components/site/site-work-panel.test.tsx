@@ -4,6 +4,7 @@ import { act, render, screen, waitFor, within } from '@/test-utils'
 import userEvent from '@testing-library/user-event'
 
 import type { SitePackageView } from '@/hooks/use-site-package'
+import { resetSiteGenerationRegistry } from '@/lib/site/site-generation-registry'
 import type { VideoSummary } from '@/types/video'
 
 const mockGenerate = vi.fn()
@@ -38,7 +39,7 @@ vi.mock('@/hooks/use-site-package', () => ({
 
 import { SiteWorkPanel } from './site-work-panel'
 
-const keyPoints = [65, 700, 1445, 2271, 3738].map((time, i) => ({ time, text: `Ponto ${i + 1}` }))
+const keyPoints = [1, 2, 3, 4, 5].map((i) => `Ponto ${i}`)
 const pkg = (overrides: Partial<SitePackageView> = {}): SitePackageView => ({
   status: 'draft',
   summary: 'O resumo do episódio.',
@@ -61,6 +62,7 @@ const video = (overrides: Partial<VideoSummary> = {}): VideoSummary => ({
 describe('SiteWorkPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetSiteGenerationRegistry()
     Object.assign(hookState, { sitePackage: null, isLoading: false, isGenerating: false, error: null, failedAction: null, isReviewing: false })
   })
 
@@ -71,24 +73,43 @@ describe('SiteWorkPanel', () => {
     expect(mockUseSitePackage).toHaveBeenCalledWith('ep-1', { onGenerated })
   })
 
-  it('episódio Novo: título, selo novo e "Gerar"; sem "Regerar"', async () => {
-    const user = userEvent.setup()
+  it('episódio Novo com transcrição: gera sozinho uma vez, com o andamento e sem botão "Gerar"', () => {
     render(<SiteWorkPanel videoId="ep-1" video={video()} />)
 
     expect(screen.getByText('Soberania de dados')).toBeInTheDocument()
     expect(screen.getByTestId('site-package-badge')).toHaveTextContent('novo')
-    expect(screen.getByText('Este episódio ainda não tem texto para o site.')).toBeInTheDocument()
+    expect(mockGenerate).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Gerando o texto do site…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Gerar' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Regerar' })).not.toBeInTheDocument()
+  })
 
-    await user.click(screen.getByRole('button', { name: 'Gerar' }))
+  it('episódio Novo só com o TXT (sem SRT) também gera sozinho', () => {
+    render(<SiteWorkPanel videoId="ep-1" video={video({ transcriptionSRT: undefined, transcriptionTXT: 'texto' })} />)
     expect(mockGenerate).toHaveBeenCalledTimes(1)
   })
 
-  it('sem transcrição: "Gerar" indisponível, com o motivo', () => {
-    render(<SiteWorkPanel videoId="ep-1" video={video({ transcriptionSRT: undefined })} />)
+  it('não gera enquanto o pacote carrega', () => {
+    hookState.isLoading = true
+    render(<SiteWorkPanel videoId="ep-1" video={video()} />)
+    expect(mockGenerate).not.toHaveBeenCalled()
+  })
 
-    expect(screen.getByRole('button', { name: 'Gerar' })).toBeDisabled()
+  it('sem transcrição: não gera e mostra o motivo, sem botão', () => {
+    render(<SiteWorkPanel videoId="ep-1" video={video({ transcriptionSRT: undefined, transcriptionTXT: '  ' })} />)
+
+    expect(mockGenerate).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Gerar' })).not.toBeInTheDocument()
     expect(screen.getByTestId('site-work-no-transcription')).toHaveTextContent('Indisponível: este episódio ainda não tem transcrição.')
+  })
+
+  it('lista aponta pacote gravado que não pôde ser lido: não gera sozinho; "Gerar" fica à mão', async () => {
+    const user = userEvent.setup()
+    render(<SiteWorkPanel videoId="ep-1" video={video({ sitePackageStatus: 'draft' })} />)
+
+    expect(mockGenerate).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Gerar' }))
+    expect(mockGenerate).toHaveBeenCalledTimes(1)
   })
 
   it('gerando: mostra o andamento', () => {
@@ -99,17 +120,19 @@ describe('SiteWorkPanel', () => {
     expect(screen.queryByRole('button', { name: 'Gerar' })).not.toBeInTheDocument()
   })
 
-  it('erro: mostra a mensagem e "Tentar novamente"', async () => {
+  it('erro: mostra a mensagem e "Tentar novamente", sem gerar sozinho', async () => {
     const user = userEvent.setup()
     hookState.error = 'Resposta da IA fora das regras'
+    hookState.failedAction = 'generate'
     render(<SiteWorkPanel videoId="ep-1" video={video()} />)
 
+    expect(mockGenerate).not.toHaveBeenCalled()
     expect(screen.getByText('Resposta da IA fora das regras')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
     expect(mockRetry).toHaveBeenCalledTimes(1)
   })
 
-  it('Rascunho: selo rascunho, data de geração, as três partes e os minutos', () => {
+  it('Rascunho: selo rascunho, data de geração e as três partes (pontos sem minuto)', () => {
     hookState.sitePackage = pkg()
     render(<SiteWorkPanel videoId="ep-1" video={video()} />)
 
@@ -117,9 +140,9 @@ describe('SiteWorkPanel', () => {
     expect(screen.getByText(/^Gerado em /)).toBeInTheDocument()
     expect(screen.getByDisplayValue('O resumo do episódio.')).toBeInTheDocument()
     expect(screen.getByDisplayValue('Sobre a convidada.')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('01:05')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('1:02:18')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Ponto 1')).toBeInTheDocument()
     expect(screen.getByDisplayValue('Ponto 5')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/^Minuto do ponto/)).not.toBeInTheDocument()
   })
 
   it('story 33.5: Rascunho abre no editor, com "Salvar revisão" no cabeçalho', () => {

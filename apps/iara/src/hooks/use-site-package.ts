@@ -4,14 +4,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { runAsyncJob } from '@/lib/jobs/run-async-job'
 import { log } from '@/lib/logger'
+import {
+  episodeGenerationKey,
+  getRunningSiteGeneration,
+  getSiteGenerationFailure,
+  runSiteGeneration,
+} from '@/lib/site/site-generation-registry'
 import type { NotifySiteResult } from '@/lib/site/notify-site'
-import type { SitePackageContent, SitePackageKeyPoint, SitePackageStatus } from '@/types/site-package'
+import type { SitePackageContent, SitePackageStatus } from '@/types/site-package'
 
 /** Pacote do site como o `GET /api/videos/{id}/site-package` devolve (datas em ISO). */
 export interface SitePackageView {
   status: SitePackageStatus
   summary: string
-  keyPoints: SitePackageKeyPoint[]
+  /** Pontos principais: frases, em ordem cronológica (sem tempo desde 30/11/2026). */
+  keyPoints: string[]
   guestsText: string
   generatedAt: string
   reviewedAt?: string
@@ -77,6 +84,10 @@ function toNotifyState(result: NotifySiteResult, source: 'review' | 'regenerate'
  * A geração roda como job (`POST .../site-package/generate?mode=async` + polling),
  * no padrão da newsletter. Ao fim, o pacote é relido do servidor para trazer
  * o estado e a data de geração gravados. Sem Firebase no navegador.
+ *
+ * Desde 30/11/2026 (geração automática), a geração passa pelo registro da aba
+ * Site (`site-generation-registry`): uma por episódio por vez, e quem volta ao
+ * episódio com o job rodando acompanha o andamento em vez de gerar de novo.
  */
 export function useSitePackage(
   videoId: string | null,
@@ -106,12 +117,63 @@ export function useSitePackage(
     return data ?? null
   }, [videoId])
 
+  /**
+   * Acompanha uma geração (iniciada agora ou já em andamento no registro) até
+   * o fim e relê o pacote gravado. Se o componente sair antes, o job segue no
+   * servidor e no registro; só o resultado deixa de ir para a tela.
+   */
+  const follow = useCallback(async (
+    promise: Promise<{ siteNotify?: NotifySiteResult } | null>,
+    controller: AbortController
+  ) => {
+    setError(null)
+    setFailedAction(null)
+    setIsLoading(false)
+    setIsGenerating(true)
+
+    // Depois que o job terminou, o pacote já está gravado: uma falha daqui em
+    // diante é de leitura, e "Tentar novamente" só relê (não chama o LLM de novo).
+    let jobDone = false
+    try {
+      const result = await promise
+      jobDone = true
+      if (controller.signal.aborted) return
+      // Regerar um Revisado avisa o site (story 33.5): o resultado vem no job.
+      if (result?.siteNotify) {
+        setNotify(toNotifyState(result.siteNotify, 'regenerate'))
+      }
+      const data = await fetchPackage(controller.signal)
+      if (controller.signal.aborted) return
+      setSitePackage(data)
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return
+      if (controller.signal.aborted) return
+      log('ERROR', 'Failed to generate site package', { videoId, error: err, jobDone })
+      const action = jobDone ? 'load' : 'generate'
+      lastFailedRef.current = action
+      setFailedAction(action)
+      setError(err instanceof Error ? err.message : 'Erro desconhecido')
+    } finally {
+      if (!controller.signal.aborted) setIsGenerating(false)
+    }
+  }, [videoId, fetchPackage])
+
   const load = useCallback(async () => {
     if (!videoId) return
 
     abortControllerRef.current?.abort()
     const controller = new AbortController()
     abortControllerRef.current = controller
+
+    // Geração deste episódio ainda rodando (o produtor saiu e voltou): segue o
+    // andamento dela em vez de ler o pacote (que ainda não existe).
+    const running = getRunningSiteGeneration<{ siteNotify?: NotifySiteResult } | null>(
+      episodeGenerationKey(videoId)
+    )
+    if (running) {
+      await follow(running, controller)
+      return
+    }
 
     setIsLoading(true)
     setIsGenerating(false)
@@ -122,6 +184,14 @@ export function useSitePackage(
       const data = await fetchPackage(controller.signal)
       if (controller.signal.aborted) return
       setSitePackage(data)
+      // A última geração deste episódio falhou nesta sessão: mostra o erro com
+      // "Tentar novamente" (a geração automática não dispara de novo).
+      const failure = data ? undefined : getSiteGenerationFailure(episodeGenerationKey(videoId))
+      if (failure) {
+        lastFailedRef.current = 'generate'
+        setFailedAction('generate')
+        setError(failure)
+      }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return
       if (controller.signal.aborted) return
@@ -132,7 +202,7 @@ export function useSitePackage(
     } finally {
       if (!controller.signal.aborted) setIsLoading(false)
     }
-  }, [videoId, fetchPackage])
+  }, [videoId, fetchPackage, follow])
 
   useEffect(() => {
     if (!videoId) {
@@ -154,43 +224,21 @@ export function useSitePackage(
     abortControllerRef.current?.abort()
     const controller = new AbortController()
     abortControllerRef.current = controller
-
-    setError(null)
-    setFailedAction(null)
-    setIsLoading(false)
-    setIsGenerating(true)
     setNotify({ status: 'idle' })
 
-    // Depois que o job terminou, o pacote já está gravado: uma falha daqui em
-    // diante é de leitura, e "Tentar novamente" só relê (não chama o LLM de novo).
-    let jobDone = false
-    try {
+    // No máximo uma geração por episódio: se já houver uma rodando, segue ela.
+    // O job não leva o `signal` do componente: trocar de episódio não o
+    // interrompe, e quem voltar ao episódio encontra o andamento no registro.
+    const promise = runSiteGeneration(episodeGenerationKey(videoId), async () => {
       const result = await runAsyncJob<{ siteNotify?: NotifySiteResult } | null>({
         url: `/api/videos/${videoId}/site-package/generate`,
-        signal: controller.signal,
       })
-      jobDone = true
-      if (controller.signal.aborted) return
-      // Regerar um Revisado avisa o site (story 33.5): o resultado vem no job.
-      if (result?.siteNotify) {
-        setNotify(toNotifyState(result.siteNotify, 'regenerate'))
-      }
+      // Atualiza o selo da lista mesmo que o produtor já esteja em outro episódio.
       onGeneratedRef.current?.()
-      const data = await fetchPackage(controller.signal)
-      if (controller.signal.aborted) return
-      setSitePackage(data)
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return
-      if (controller.signal.aborted) return
-      log('ERROR', 'Failed to generate site package', { videoId, error: err, jobDone })
-      const action = jobDone ? 'load' : 'generate'
-      lastFailedRef.current = action
-      setFailedAction(action)
-      setError(err instanceof Error ? err.message : 'Erro desconhecido')
-    } finally {
-      if (!controller.signal.aborted) setIsGenerating(false)
-    }
-  }, [videoId, fetchPackage])
+      return result
+    })
+    await follow(promise, controller)
+  }, [videoId, follow])
 
   const retry = useCallback(() => {
     if (lastFailedRef.current === 'generate') {

@@ -128,10 +128,7 @@ const validPodcast = {
 
 const llmData = {
   summary: 'Resumo do episódio.',
-  keyPoints: ['00:01:00', '00:10:00', '00:20:00', '00:30:00', '00:40:00'].map((time, i) => ({
-    time,
-    text: `Ponto ${i + 1}`,
-  })),
+  keyPoints: [1, 2, 3, 4, 5].map((i) => `Ponto ${i}`),
   guestsText: 'Ana é CTO da Acme.',
 }
 
@@ -176,8 +173,8 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
     expect((await res.json()).error.code).toBe('INVALID_VIDEO_TYPE')
   })
 
-  it('returns 400 "episódio sem transcrição" without SRT and saves nothing', async () => {
-    mockGetVideoAdmin.mockResolvedValue({ ...validEpisode, transcriptionSRT: undefined })
+  it('returns 400 "episódio sem transcrição" without TXT and SRT and saves nothing', async () => {
+    mockGetVideoAdmin.mockResolvedValue({ ...validEpisode, transcriptionTXT: '', transcriptionSRT: undefined })
     const res = await POST(createRequest(), createContext())
     expect(res.status).toBe(400)
     const body = await res.json()
@@ -190,24 +187,12 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
   it.each([
     ['ausente', undefined],
     ['zero', 0],
-  ])('returns 400 MISSING_DURATION when duration is %s and saves nothing', async (_label, duration) => {
+  ])('30/11: duração %s não é mais pré-requisito — gera e grava', async (_label, duration) => {
     mockGetVideoAdmin.mockResolvedValue({ ...validEpisode, duration })
     const res = await POST(createRequest(), createContext())
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.error.code).toBe('MISSING_DURATION')
-    expect(body.error.message).toBe('Episódio sem duração')
-    expect(mockCallGenAI).not.toHaveBeenCalled()
-    expect(mockSaveGeneratedSitePackage).not.toHaveBeenCalled()
-  })
-
-  it('returns 400 MISSING_DURATION in async mode without creating a job', async () => {
-    mockGetVideoAdmin.mockResolvedValue({ ...validEpisode, duration: 0 })
-    const res = await POST(createRequest('?mode=async'), createContext())
-    expect(res.status).toBe(400)
-    expect((await res.json()).error.code).toBe('MISSING_DURATION')
-    expect(mockCreateJob).not.toHaveBeenCalled()
-    expect(mockCallGenAI).not.toHaveBeenCalled()
+    expect(res.status).toBe(200)
+    expect(mockCallGenAI).toHaveBeenCalledTimes(1)
+    expect(mockSaveGeneratedSitePackage).toHaveBeenCalledTimes(1)
   })
 
   it.each([
@@ -223,16 +208,16 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
     expect(mockSaveGeneratedSitePackage).not.toHaveBeenCalled()
   })
 
-  it('generates, converts times to seconds and saves as draft (sync)', async () => {
+  it('generates key points as sentences (no time) and saves as draft (sync)', async () => {
     const res = await POST(createRequest(), createContext())
     expect(res.status).toBe(200)
 
     const body = await res.json()
-    expect(body.data.keyPoints.map((p: { time: number }) => p.time)).toEqual([60, 600, 1200, 1800, 2400])
+    expect(body.data.keyPoints).toEqual(['Ponto 1', 'Ponto 2', 'Ponto 3', 'Ponto 4', 'Ponto 5'])
 
     expect(mockSaveGeneratedSitePackage).toHaveBeenCalledWith('video-1', {
       summary: 'Resumo do episódio.',
-      keyPoints: [60, 600, 1200, 1800, 2400].map((time, i) => ({ time, text: `Ponto ${i + 1}` })),
+      keyPoints: ['Ponto 1', 'Ponto 2', 'Ponto 3', 'Ponto 4', 'Ponto 5'],
       guestsText: 'Ana é CTO da Acme.',
     })
     expect(mockCleanupTranscriptionFile).toHaveBeenCalledWith('/tmp/srt.txt')
@@ -284,11 +269,11 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
     expect(mockNotifySite).not.toHaveBeenCalled()
   })
 
-  it('sends the 30 s compacted transcript as attachment, interpolated prompt, writer persona, llmConfig and temperature 0.3', async () => {
+  it('sends the plain-text transcript as attachment, interpolated prompt, writer persona, llmConfig and temperature 0.3', async () => {
     await POST(createRequest(), createContext())
 
-    // 30/11 ("Compacte a cada 30 s."): o texto do site recebe a transcrição em blocos de 30 s, não o SRT cru.
-    expect(mockCreateTranscriptionFile).toHaveBeenCalledWith('[00:00:01] Olá', 'site-package')
+    // 30/11 ("Vamos trabalhar com o texto puro de payload para o modelo"): o TXT normalizado, sem tempos.
+    expect(mockCreateTranscriptionFile).toHaveBeenCalledWith('Olá', 'site-package')
     const args = mockCallGenAI.mock.calls[0]
     const [systemPrompt, userPrompt, , attachment, , model, provider, , temperature] = args
     expect(systemPrompt).toContain('Seu papel: Redator')
@@ -307,7 +292,8 @@ describe('POST /api/videos/[videoId]/site-package/generate', () => {
   it.each([
     ['menos de 5 pontos', { ...llmData, keyPoints: llmData.keyPoints.slice(0, 4) }],
     ['mais de 7 pontos', { ...llmData, keyPoints: [...llmData.keyPoints, ...llmData.keyPoints.slice(0, 3)] }],
-    ['minuto fora da duração', { ...llmData, keyPoints: [...llmData.keyPoints.slice(0, 4), { time: '01:30:00', text: 'x' }] }],
+    ['ponto acima de 160 caracteres', { ...llmData, keyPoints: [...llmData.keyPoints.slice(0, 4), 'x'.repeat(161)] }],
+    ['formato antigo com tempo', { ...llmData, keyPoints: llmData.keyPoints.map((text) => ({ time: '00:01:00', text })) }],
     ['campo vazio', { ...llmData, guestsText: '' }],
   ])('returns 422 and saves nothing on invalid output (%s)', async (_label, data) => {
     mockCallGenAI.mockResolvedValue({ data, usage })

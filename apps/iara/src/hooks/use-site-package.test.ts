@@ -7,12 +7,13 @@ vi.mock('@/lib/jobs/run-async-job', () => ({ runAsyncJob: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
 
 import { runAsyncJob } from '@/lib/jobs/run-async-job'
+import { resetSiteGenerationRegistry } from '@/lib/site/site-generation-registry'
 import { useSitePackage } from './use-site-package'
 
 const mockRunAsyncJob = vi.mocked(runAsyncJob)
 const mockFetch = vi.fn()
 
-const keyPoints = [60, 120, 180, 240, 300].map((time) => ({ time, text: `Ponto ${time}` }))
+const keyPoints = [60, 120, 180, 240, 300].map((n) => `Ponto ${n}`)
 const draftPackage = {
   status: 'draft',
   summary: 'Resumo',
@@ -26,6 +27,7 @@ const okJson = (data: unknown) => ({ ok: true, json: () => Promise.resolve({ dat
 describe('useSitePackage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetSiteGenerationRegistry()
     global.fetch = mockFetch
   })
 

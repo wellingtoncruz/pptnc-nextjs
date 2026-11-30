@@ -2,9 +2,10 @@
  * API route para gerar o pacote do site de um episódio via LLM
  * (Epic 33, story 33.3).
  *
- * POST: gera resumo, 5 a 7 pontos principais (com o minuto) e o texto sobre os
- * convidados, com a persona writer, o prompt `prompts.site.site_package` de
- * Configurações e a transcrição SRT como anexo. Temperatura 0,3.
+ * POST: gera resumo, 5 a 7 pontos principais (frases, sem tempo desde
+ * 30/11/2026) e o texto sobre os convidados, com a persona writer, o prompt
+ * `prompts.site.site_package` de Configurações e a transcrição em texto puro
+ * como anexo. Temperatura 0,3.
  *
  * Grava como Rascunho (`draft`), com `generatedAt`. Gerar de novo sobrescreve,
  * volta para Rascunho e remove `reviewedAt`.

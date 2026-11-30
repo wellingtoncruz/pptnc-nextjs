@@ -8,7 +8,7 @@
  *
  * Duas etapas:
  * 1. `prepareSitePackageGeneration()` confere os pré-requisitos (episódio,
- *    transcrição, duração, prompt configurado) sem chamar o LLM. A rota responde
+ *    transcrição, prompt configurado) sem chamar o LLM. A rota responde
  *    400 com o código; o lote registra e pula.
  * 2. `generate()` chama o LLM (pela fila), valida a saída e grava conforme o
  *    modo:
@@ -25,11 +25,17 @@
  * do `generate()`), para o lote mandar o pedido pela Message Batches API e
  * tratar a resposta exatamente como a geração síncrona.
  *
- * Transcrição compactada (30/11, decisão do Wellington: "Compacte a cada
- * 30 s."): o texto do site deixa de receber o SRT cru e passa a receber a
- * transcrição em blocos de 30 s (`compactTranscript`), na rota e no lote. O
- * anexo continua `text/plain` (rótulo neutro, sem citar SRT). Os demais usos do
- * SRT (capítulos etc.) não mudam.
+ * Texto puro (30/11, decisão do Wellington: "Vamos trabalhar com o texto puro
+ * de payload para o modelo, não é necessário marcações de tempo, isso vai
+ * reduzir ainda mais o custo."): o texto do site recebe a transcrição em texto
+ * corrido, sem marcações de tempo (`siteTranscriptText`: o `transcriptionTXT`
+ * normalizado ou, sem ele, o texto extraído do SRT), na rota e no lote. Substitui
+ * a transcrição compactada em blocos de 30 s, da manhã do mesmo dia. O anexo
+ * continua `text/plain`. Os demais usos do SRT (capítulos etc.) não mudam.
+ *
+ * Sem tempo nos pontos principais, a duração do episódio deixou de ser
+ * pré-requisito (ela só servia para validar o minuto de cada ponto): não há
+ * mais `MISSING_DURATION`. Ela continua indo no prompt do usuário quando existe.
  */
 
 import { z } from 'zod'
@@ -51,7 +57,7 @@ import {
 } from '@/lib/llm/site-package-prompts'
 import { log } from '@/lib/logger'
 import { parseSitePackageLLMResponse } from '@/lib/schemas/site-package'
-import { siteTranscriptInput } from '@/lib/site/compact-transcript'
+import { siteTranscriptText } from '@/lib/site/plain-transcript'
 import type { Podcast } from '@/types/podcast'
 import type { SitePackageContent, SitePackageStatus } from '@/types/site-package'
 import type { Video } from '@/types/video'
@@ -62,7 +68,6 @@ const SITE_PACKAGE_LLM_TIMEOUT_MS = 60000
 export type SitePackagePrecheckCode =
   | 'INVALID_VIDEO_TYPE'
   | 'MISSING_TRANSCRIPTION'
-  | 'MISSING_DURATION'
   | 'MISSING_PROMPT'
 
 export type SitePackageSaveMode = 'overwrite' | 'if-absent' | 'none'
@@ -99,7 +104,7 @@ export interface SitePackageLLMRequest {
   systemPrompt: string
   /** Prompt de usuário SEM a transcrição: ela vai em `attachment`. */
   userPrompt: string
-  /** Transcrição compactada (blocos de 30 s), com o mesmo mimeType que o `callGenAI` usa. */
+  /** Transcrição em texto puro, com o mesmo mimeType que o `callGenAI` usa. */
   attachment: ProviderAttachment
   provider: 'gemini' | 'claude'
   model: string
@@ -165,16 +170,14 @@ function describeIssues(error: z.ZodError): string {
 
 export interface SitePackageFinalizeTarget {
   videoId: string
-  /** Duração do episódio, em segundos: os minutos dos pontos precisam caber nela. */
-  duration: number
   /** Modelo usado no custo registrado nos erros com resposta paga. */
   costModel: string
 }
 
 /**
  * Valida a resposta do LLM e grava conforme o modo. É o passo final do
- * `generate()` e o que o lote assíncrono usa na coleta: depende só do id, da
- * duração e do modelo do custo — não reconstrói prompt nem transcrição, então
+ * `generate()` e o que o lote assíncrono usa na coleta: depende só do id e do
+ * modelo do custo — não reconstrói prompt nem transcrição, então
  * uma resposta já paga é aproveitada mesmo que o prompt tenha mudado depois.
  *
  * - Texto cru: mesmo parse do `callGenAI` (sem nova tentativa automática: no
@@ -188,7 +191,7 @@ export async function finalizeSitePackageResponse(
   usage: SitePackageUsage,
   { save, costFactor = 1 }: SitePackageFinalizeOptions
 ): Promise<SitePackageGenerationResult> {
-  const { videoId, duration, costModel } = target
+  const { videoId, costModel } = target
   const failedCall = (response: string) => ({
     response,
     usage,
@@ -213,7 +216,7 @@ export async function finalizeSitePackageResponse(
 
   let content: SitePackageContent
   try {
-    content = parseSitePackageLLMResponse(data, duration)
+    content = parseSitePackageLLMResponse(data)
   } catch (error) {
     if (error instanceof z.ZodError) {
       log('WARN', 'Invalid LLM response for site package', { videoId, issues: error.issues })
@@ -259,24 +262,13 @@ export function prepareSitePackageGeneration(
     return { ok: false, code: 'INVALID_VIDEO_TYPE', message: 'O texto do site só está disponível para episódios' }
   }
 
-  // Entrada do LLM: transcrição compactada em blocos de 30 s. Se o formato não
-  // for reconhecido (compactada vazia com SRT não vazio), vai o SRT cru, como
-  // antes de 30/11, com aviso no log.
-  const input = siteTranscriptInput(video.transcriptionSRT)
-  if (input.mode === 'empty') {
+  // Entrada do LLM: transcrição em texto puro (TXT normalizado ou, sem ele, o
+  // texto do SRT sem índices e tempos). Só falta transcrição com os dois vazios.
+  const input = siteTranscriptText(video)
+  if (input.source === 'empty') {
     return { ok: false, code: 'MISSING_TRANSCRIPTION', message: 'Episódio sem transcrição' }
   }
-  if (input.mode === 'raw') {
-    log('WARN', 'Site package: transcription format not recognized, sending raw SRT', {
-      videoId,
-      srtLength: input.text.length,
-    })
-  }
   const transcript = input.text
-
-  if (!video.duration || video.duration <= 0) {
-    return { ok: false, code: 'MISSING_DURATION', message: 'Episódio sem duração' }
-  }
 
   // Prompt interpolado e validado antes de ir ao LLM
   const promptConfig = resolveSitePackagePrompt(podcast.prompts?.site?.site_package, video)
@@ -295,7 +287,6 @@ export function prepareSitePackageGeneration(
 
   const systemPrompt = buildSitePackageSystemPrompt(persona, promptConfig)
   const userPrompt = buildSitePackageUserPrompt(video)
-  const duration = video.duration
 
   // Modelo para o custo da resposta inválida (mesma resolução do lote).
   const costModel =
@@ -310,7 +301,7 @@ export function prepareSitePackageGeneration(
     usage: SitePackageUsage,
     options: SitePackageFinalizeOptions
   ): Promise<SitePackageGenerationResult> =>
-    finalizeSitePackageResponse({ videoId, duration, costModel }, output, usage, options)
+    finalizeSitePackageResponse({ videoId, costModel }, output, usage, options)
 
   const generate = async ({ save }: { save: SitePackageSaveMode }): Promise<SitePackageGenerationResult> => {
     let attachmentPath: string | undefined

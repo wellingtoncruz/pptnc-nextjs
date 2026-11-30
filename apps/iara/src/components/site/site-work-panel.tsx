@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,8 @@ import {
   type SiteNotifyState,
   type SitePackageView,
 } from '@/hooks/use-site-package'
+import { hasSiteTranscript } from '@/lib/site/plain-transcript'
+import { canAutoStartSiteGeneration, episodeGenerationKey } from '@/lib/site/site-generation-registry'
 import type { SitePackageContent } from '@/types/site-package'
 import type { VideoSummary } from '@/types/video'
 
@@ -28,8 +30,18 @@ interface SiteWorkPanelProps {
 
 /**
  * Área de trabalho da aba Site (Epic 33, story 33.4): o texto do site de um
- * episódio. "Gerar" no episódio Novo; "Regerar" no cabeçalho, com confirmação.
- * Mostra o andamento e o erro da geração, com "Tentar novamente".
+ * episódio. "Regerar" no cabeçalho, com confirmação. Mostra o andamento e o
+ * erro da geração, com "Tentar novamente".
+ *
+ * Geração automática (decisão do Wellington de 30/11/2026: "Ao clicar em um
+ * episódio que ainda não possui os textos, esse pode iniciar a geração
+ * automaticamente. Não há necessidade de apresentar um botão para clique do
+ * produtor, uma vez que não existe outra opção disponível."): episódio Novo com
+ * transcrição gera sozinho ao ser aberto, uma vez. Não dispara de novo com o
+ * job rodando (voltar ao episódio mostra o andamento), nem depois de um erro
+ * (fica o erro com "Tentar novamente"), nem no efeito duplo do StrictMode — o
+ * controle fica no registro da aba (`site-generation-registry`). Sem
+ * transcrição, mostra o motivo e não gera.
  *
  * Story 33.5: Rascunho e Revisado abrem no editor (`SitePackageEditor`), com
  * "Salvar revisão" no cabeçalho, ao lado de "Regerar".
@@ -66,7 +78,24 @@ export function SiteWorkPanel({ videoId, video, onGenerated, onDirtyChange }: Si
     }
   }
 
-  const hasTranscription = !!video.transcriptionSRT && video.transcriptionSRT.trim() !== ''
+  const hasTranscription = useMemo(
+    () => hasSiteTranscript({ transcriptionTXT: video.transcriptionTXT, transcriptionSRT: video.transcriptionSRT }),
+    [video.transcriptionTXT, video.transcriptionSRT]
+  )
+
+  // Geração automática: só no episódio Novo (sem pacote na leitura E na lista —
+  // um pacote gravado que não pôde ser lido não é sobrescrito sozinho), com
+  // transcrição, sem erro, e nunca duas vezes para o mesmo episódio na sessão.
+  const generationKey = episodeGenerationKey(videoId)
+  const isNewEpisode =
+    !isLoading && !isGenerating && !error && sitePackage === null && video.sitePackageStatus === undefined
+  const shouldAutoStart = isNewEpisode && hasTranscription && canAutoStartSiteGeneration(generationKey)
+  useEffect(() => {
+    if (!shouldAutoStart) return
+    // Confere de novo na hora: o efeito pode rodar duas vezes (StrictMode).
+    if (!canAutoStartSiteGeneration(generationKey)) return
+    generate()
+  }, [shouldAutoStart, generationKey, generate])
   // Enquanto o pacote carrega (ou se a leitura falhou), o selo usa o estado que veio na lista.
   const badgeStatus = sitePackage?.status ?? (isLoading || error ? video.sitePackageStatus : undefined)
 
@@ -95,13 +124,12 @@ export function SiteWorkPanel({ videoId, video, onGenerated, onDirtyChange }: Si
         <SiteWorkBody
           sitePackage={sitePackage}
           isLoading={isLoading}
-          isGenerating={isGenerating}
+          isGenerating={isGenerating || shouldAutoStart}
           error={error}
           hasTranscription={hasTranscription}
           onGenerate={generate}
           onRetry={handleRetry}
           editor={{
-            durationSeconds: video.duration ?? 0,
             actionsContainer: actionsEl,
             isReviewing,
             notify,
@@ -135,7 +163,6 @@ interface SiteWorkBodyProps {
   onGenerate: () => void
   onRetry: () => void
   editor: {
-    durationSeconds: number
     actionsContainer: HTMLElement | null
     isReviewing: boolean
     notify: SiteNotifyState
@@ -191,13 +218,10 @@ function SiteWorkBody({
     return (
       <div data-testid="site-work-empty" className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
         <p className="text-sm text-muted-foreground">Este episódio ainda não tem texto para o site.</p>
-        <Button onClick={onGenerate} disabled={!hasTranscription}>
-          Gerar
-        </Button>
         {hasTranscription ? (
-          <p className="text-xs text-muted-foreground">
-            Gera o resumo, os pontos principais e o texto sobre os convidados.
-          </p>
+          // Só quando a geração automática não se aplica (ex.: a lista aponta um
+          // texto gravado que não pôde ser lido): a geração fica à mão.
+          <Button onClick={onGenerate}>Gerar</Button>
         ) : (
           <p data-testid="site-work-no-transcription" className="text-xs text-muted-foreground">
             Indisponível: este episódio ainda não tem transcrição.

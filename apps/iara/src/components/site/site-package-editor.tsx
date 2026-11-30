@@ -10,8 +10,8 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { ReviewOutcome, SiteNotifyState, SitePackageView } from '@/hooks/use-site-package'
 import { useAutoSave } from '@/hooks/use-auto-save'
-import { formatKeyPointTime, parseEditorKeyPointTime } from '@/lib/site/key-point-time'
 import {
+  SITE_PACKAGE_KEY_POINT_MAX_LENGTH,
   SITE_PACKAGE_MAX_KEY_POINTS,
   SITE_PACKAGE_MAX_TEXT_LENGTH,
   SITE_PACKAGE_MIN_KEY_POINTS,
@@ -23,7 +23,6 @@ export const SITE_PACKAGE_AUTOSAVE_DELAY_MS = 1500
 
 interface EditablePoint {
   id: string
-  time: string
   text: string
 }
 
@@ -33,28 +32,24 @@ interface EditorState {
   guestsText: string
 }
 
-interface PointErrors {
-  time?: string
-  text?: string
-}
-
 interface Validation {
   summary?: string
   guestsText?: string
   count?: string
-  points: Record<string, PointErrors>
-  /** Conteúdo pronto para gravar (pontos ordenados pelo minuto); `null` se inválido. */
+  /** Erro de cada ponto, pelo id da linha. */
+  points: Record<string, string>
+  /** Conteúdo pronto para gravar (pontos na ordem da tela); `null` se inválido. */
   payload: SitePackageContent | null
 }
 
-function textError(value: string): string | undefined {
+function textError(value: string, maxLength = SITE_PACKAGE_MAX_TEXT_LENGTH): string | undefined {
   if (value.trim() === '') return 'Campo vazio'
-  if (value.length > SITE_PACKAGE_MAX_TEXT_LENGTH) return `Texto acima de ${SITE_PACKAGE_MAX_TEXT_LENGTH} caracteres`
+  if (value.trim().length > maxLength) return `Texto acima de ${maxLength} caracteres`
   return undefined
 }
 
 /** Validação campo a campo (story 33.5): as mesmas regras que o servidor aplica. */
-export function validateEditorState(state: EditorState, durationSeconds: number): Validation {
+export function validateEditorState(state: EditorState): Validation {
   const validation: Validation = { points: {}, payload: null }
   let valid = true
 
@@ -68,28 +63,18 @@ export function validateEditorState(state: EditorState, durationSeconds: number)
     valid = false
   }
 
-  const keyPoints: SitePackageContent['keyPoints'] = []
   for (const point of state.points) {
-    const errors: PointErrors = {}
-    const seconds = parseEditorKeyPointTime(point.time)
-    if (seconds === null) {
-      errors.time = 'Use MM:SS ou H:MM:SS'
-    } else if (seconds > durationSeconds) {
-      errors.time = `Fora da duração do episódio (${formatKeyPointTime(durationSeconds)})`
-    }
-    errors.text = textError(point.text)
-    if (errors.time || errors.text) {
-      validation.points[point.id] = errors
+    const error = textError(point.text, SITE_PACKAGE_KEY_POINT_MAX_LENGTH)
+    if (error) {
+      validation.points[point.id] = error
       valid = false
-    } else if (seconds !== null) {
-      keyPoints.push({ time: seconds, text: point.text.trim() })
     }
   }
 
   if (valid) {
     validation.payload = {
       summary: state.summary.trim(),
-      keyPoints: [...keyPoints].sort((a, b) => a.time - b.time),
+      keyPoints: state.points.map((point) => point.text.trim()),
       guestsText: state.guestsText.trim(),
     }
   }
@@ -99,11 +84,7 @@ export function validateEditorState(state: EditorState, durationSeconds: number)
 function initialState(pkg: SitePackageView): EditorState {
   return {
     summary: pkg.summary,
-    points: pkg.keyPoints.map((point, index) => ({
-      id: `p${index}`,
-      time: formatKeyPointTime(point.time),
-      text: point.text,
-    })),
+    points: pkg.keyPoints.map((text, index) => ({ id: `p${index}`, text })),
     guestsText: pkg.guestsText,
   }
 }
@@ -111,7 +92,7 @@ function initialState(pkg: SitePackageView): EditorState {
 /** Chave de comparação do que está na tela com o que está gravado. */
 function contentKey(validation: Validation, state: EditorState): string {
   if (validation.payload) return JSON.stringify(validation.payload)
-  return `invalid:${JSON.stringify({ ...state, points: state.points.map(({ time, text }) => ({ time, text })) })}`
+  return `invalid:${JSON.stringify({ ...state, points: state.points.map(({ text }) => text) })}`
 }
 
 function formatDateTime(iso: string): string {
@@ -135,8 +116,6 @@ export function notifyErrorMessage(source: 'review' | 'regenerate', message: str
 
 interface SitePackageEditorProps {
   sitePackage: SitePackageView
-  /** Duração do episódio, em segundos: teto do minuto de cada ponto. */
-  durationSeconds: number
   /** Onde fica o botão "Salvar revisão" (cabeçalho da área de trabalho). */
   actionsContainer: HTMLElement | null
   /** Bloqueia o "Salvar revisão" (ex.: geração em andamento). */
@@ -169,12 +148,12 @@ interface SitePackageEditorProps {
  *   "Salvar revisão" (o site só muda aí).
  * - "Salvar revisão" valida, guarda primeiro a edição pendente e só depois
  *   muda o estado; se a guarda falhar, o estado não muda.
- * - Pontos principais: uma linha por ponto (minuto e texto), ✕ para remover,
- *   "Adicionar ponto"; ordenados pelo minuto ao salvar.
+ * - Pontos principais (desde 30/11/2026, sem minuto): uma frase por linha, com
+ *   contador de até 160 caracteres, ✕ para remover, "Adicionar ponto" (no fim
+ *   da lista); gravados na ordem da tela.
  */
 export function SitePackageEditor({
   sitePackage,
-  durationSeconds,
   actionsContainer,
   disabled = false,
   isReviewing,
@@ -192,7 +171,7 @@ export function SitePackageEditor({
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [isFlushing, setIsFlushing] = useState(false)
 
-  const validation = useMemo(() => validateEditorState(state, durationSeconds), [state, durationSeconds])
+  const validation = useMemo(() => validateEditorState(state), [state])
   const currentKey = contentKey(validation, state)
 
   // O que está gravado no banco (para saber se há alteração não salva).
@@ -219,7 +198,7 @@ export function SitePackageEditor({
     setReviewError(null)
     setState(next)
     if (isDraft) {
-      const nextValidation = validateEditorState(next, durationSeconds)
+      const nextValidation = validateEditorState(next)
       if (nextValidation.payload) setAutoSaveValue(nextValidation.payload)
     }
   }
@@ -292,10 +271,10 @@ export function SitePackageEditor({
     }
   }
 
-  const updatePoint = (id: string, field: 'time' | 'text', value: string) =>
+  const updatePoint = (id: string, value: string) =>
     applyEdit((prev) => ({
       ...prev,
-      points: prev.points.map((point) => (point.id === id ? { ...point, [field]: value } : point)),
+      points: prev.points.map((point) => (point.id === id ? { ...point, text: value } : point)),
     }))
 
   const removePoint = (id: string) =>
@@ -304,7 +283,7 @@ export function SitePackageEditor({
   const addPoint = () => {
     const id = `p${nextIdRef.current}`
     nextIdRef.current += 1
-    applyEdit((prev) => ({ ...prev, points: [...prev.points, { id, time: '', text: '' }] }))
+    applyEdit((prev) => ({ ...prev, points: [...prev.points, { id, text: '' }] }))
   }
 
   const isSaving = isFlushing || isReviewing
@@ -389,30 +368,33 @@ export function SitePackageEditor({
         <h4 className="mb-2 text-sm font-semibold">
           Pontos principais
           <span className="ml-1 text-xs font-normal text-muted-foreground">
-            {SITE_PACKAGE_MIN_KEY_POINTS} a {SITE_PACKAGE_MAX_KEY_POINTS}, cada um com o minuto
+            {SITE_PACKAGE_MIN_KEY_POINTS} a {SITE_PACKAGE_MAX_KEY_POINTS} frases, em ordem cronológica, até{' '}
+            {SITE_PACKAGE_KEY_POINT_MAX_LENGTH} caracteres cada
           </span>
         </h4>
         <ul className="flex flex-col gap-2">
           {state.points.map((point, index) => {
-            const errors = validation.points[point.id] ?? {}
+            const error = validation.points[point.id]
+            const length = point.text.trim().length
             return (
               <li key={point.id} data-testid="site-key-point" className="flex flex-col gap-1">
                 <div className="flex items-center gap-2">
-                  <Input
-                    aria-label={`Minuto do ponto ${index + 1}`}
-                    value={point.time}
-                    placeholder="MM:SS"
-                    onChange={(e) => updatePoint(point.id, 'time', e.target.value)}
-                    aria-invalid={!!errors.time}
-                    className="w-24 shrink-0 text-center tabular-nums"
-                  />
+                  <span aria-hidden="true" className="shrink-0 text-muted-foreground">•</span>
                   <Input
                     aria-label={`Texto do ponto ${index + 1}`}
                     value={point.text}
-                    onChange={(e) => updatePoint(point.id, 'text', e.target.value)}
-                    aria-invalid={!!errors.text}
+                    onChange={(e) => updatePoint(point.id, e.target.value)}
+                    aria-invalid={!!error}
                     className="min-w-0 flex-1"
                   />
+                  <span
+                    data-testid="site-key-point-counter"
+                    className={`w-16 shrink-0 text-right text-xs tabular-nums ${
+                      length > SITE_PACKAGE_KEY_POINT_MAX_LENGTH ? 'text-destructive' : 'text-muted-foreground'
+                    }`}
+                  >
+                    {length}/{SITE_PACKAGE_KEY_POINT_MAX_LENGTH}
+                  </span>
                   <Button
                     variant="ghost"
                     size="icon"
@@ -422,13 +404,7 @@ export function SitePackageEditor({
                     <X className="size-4" />
                   </Button>
                 </div>
-                {(errors.time || errors.text) && (
-                  <p className="text-xs text-destructive">
-                    {[errors.time && `Minuto: ${errors.time}`, errors.text && `Texto: ${errors.text}`]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                )}
+                {error && <p className="text-xs text-destructive">{error}</p>}
               </li>
             )
           })}

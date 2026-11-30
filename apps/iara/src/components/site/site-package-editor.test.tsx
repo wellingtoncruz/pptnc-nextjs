@@ -9,7 +9,7 @@ vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
 
 import { SITE_PACKAGE_AUTOSAVE_DELAY_MS, SitePackageEditor, validateEditorState } from './site-package-editor'
 
-const keyPoints = [65, 700, 1445, 2271, 3000].map((time, i) => ({ time, text: `Ponto ${i + 1}` }))
+const keyPoints = [1, 2, 3, 4, 5].map((i) => `Ponto ${i}`)
 const pkg = (overrides: Partial<SitePackageView> = {}): SitePackageView => ({
   status: 'draft',
   summary: 'O resumo do episódio.',
@@ -18,8 +18,6 @@ const pkg = (overrides: Partial<SitePackageView> = {}): SitePackageView => ({
   generatedAt: '2026-11-20T17:02:00.000Z',
   ...overrides,
 })
-
-const DURATION = 3600
 
 describe('SitePackageEditor', () => {
   let actions: HTMLDivElement
@@ -47,7 +45,6 @@ describe('SitePackageEditor', () => {
     const utils = render(
       <SitePackageEditor
         sitePackage={pkg(overrides)}
-        durationSeconds={DURATION}
         actionsContainer={actions}
         isReviewing={false}
         notify={notify}
@@ -64,12 +61,14 @@ describe('SitePackageEditor', () => {
   const saveReview = () => screen.getByRole('button', { name: 'Salvar revisão' })
   const lastReviewed = () => onSaveReview.mock.calls.at(-1)?.[0]
 
-  it('mostra as três partes, os minutos e a data de geração; "Salvar revisão" vai para o cabeçalho', () => {
+  it('mostra as três partes (pontos sem minuto) e a data de geração; "Salvar revisão" vai para o cabeçalho', () => {
     setup()
     expect(summary()).toHaveValue('O resumo do episódio.')
     expect(screen.getByLabelText('Sobre os convidados')).toHaveValue('Sobre a convidada.')
-    expect(screen.getByLabelText('Minuto do ponto 1')).toHaveValue('01:05')
+    expect(screen.queryByLabelText('Minuto do ponto 1')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Texto do ponto 1')).toHaveValue('Ponto 1')
     expect(screen.getByLabelText('Texto do ponto 5')).toHaveValue('Ponto 5')
+    expect(screen.getAllByTestId('site-key-point-counter')[0]).toHaveTextContent('7/160')
     expect(screen.getByTestId('site-package-dates')).toHaveTextContent(/^Gerado em /)
     expect(actions).toContainElement(saveReview())
   })
@@ -209,28 +208,25 @@ describe('SitePackageEditor', () => {
   })
 
   describe('pontos principais', () => {
-    it('ordena pelo minuto ao salvar', async () => {
+    it('salva os pontos como frases, na ordem da tela, aparados', async () => {
       const { user } = setup()
-      const first = screen.getByLabelText('Minuto do ponto 1')
+      const first = screen.getByLabelText('Texto do ponto 1')
       await user.clear(first)
-      await user.type(first, '55:00')
+      await user.type(first, '  Novo ponto  ')
       await user.click(saveReview())
 
       await waitFor(() => expect(onSaveReview).toHaveBeenCalled())
-      expect(lastReviewed().keyPoints.map((p: { time: number }) => p.time)).toEqual([700, 1445, 2271, 3000, 3300])
-      expect(lastReviewed().keyPoints.at(-1).text).toBe('Ponto 1')
+      expect(lastReviewed().keyPoints).toEqual(['Novo ponto', 'Ponto 2', 'Ponto 3', 'Ponto 4', 'Ponto 5'])
     })
 
-    it('minuto fora do formato ou da duração é apontado e não salva', async () => {
+    it('ponto acima de 160 caracteres: contador em erro, campo apontado e não salva', async () => {
       const { user } = setup()
-      const first = screen.getByLabelText('Minuto do ponto 1')
+      const first = screen.getByLabelText('Texto do ponto 1')
       await user.clear(first)
-      await user.type(first, '3:7')
-      expect(screen.getByText(/Minuto: Use MM:SS ou H:MM:SS/)).toBeInTheDocument()
-
-      await user.clear(first)
-      await user.type(first, '1:00:01')
-      expect(screen.getByText(/Minuto: Fora da duração do episódio/)).toBeInTheDocument()
+      await user.click(first)
+      await user.paste('x'.repeat(161))
+      expect(screen.getAllByTestId('site-key-point-counter')[0]).toHaveTextContent('161/160')
+      expect(screen.getByText('Texto acima de 160 caracteres')).toBeInTheDocument()
       expect(first).toHaveAttribute('aria-invalid', 'true')
 
       await user.click(saveReview())
@@ -303,26 +299,29 @@ describe('SitePackageEditor', () => {
 })
 
 describe('validateEditorState', () => {
-  const state = (times: string[], overrides = {}) => ({
+  const state = (texts: string[], overrides = {}) => ({
     summary: 'Resumo',
     guestsText: 'Conv',
-    points: times.map((time, i) => ({ id: `p${i}`, time, text: `T${i}` })),
+    points: texts.map((text, i) => ({ id: `p${i}`, text })),
     ...overrides,
   })
 
-  it('válido: payload com segundos, ordenado, textos aparados', () => {
-    const v = validateEditorState(state(['10:00', '01:00', '20:00', '30:00', '40:00'], { summary: ' Resumo ' }), 3600)
-    expect(v.payload?.keyPoints.map((p) => p.time)).toEqual([60, 600, 1200, 1800, 2400])
+  it('válido: payload com as frases na ordem, textos aparados', () => {
+    const v = validateEditorState(state([' B ', 'A', 'C', 'D', 'E'], { summary: ' Resumo ' }))
+    expect(v.payload?.keyPoints).toEqual(['B', 'A', 'C', 'D', 'E'])
     expect(v.payload?.summary).toBe('Resumo')
   })
 
-  it('minuto igual à duração é aceito; acima, não', () => {
-    expect(validateEditorState(state(['01:00', '02:00', '03:00', '04:00', '60:00']), 3600).payload).not.toBeNull()
-    expect(validateEditorState(state(['01:00', '02:00', '03:00', '04:00', '60:01']), 3600).payload).toBeNull()
+  it('ponto com 160 caracteres é aceito; com 161, não', () => {
+    const at = 'x'.repeat(160)
+    expect(validateEditorState(state(['A', 'B', 'C', 'D', at])).payload).not.toBeNull()
+    const v = validateEditorState(state(['A', 'B', 'C', 'D', `${at}x`]))
+    expect(v.payload).toBeNull()
+    expect(v.points.p4).toBe('Texto acima de 160 caracteres')
   })
 
   it('8 pontos é inválido', () => {
-    const v = validateEditorState(state(['01:00', '02:00', '03:00', '04:00', '05:00', '06:00', '07:00', '08:00']), 3600)
+    const v = validateEditorState(state(['1', '2', '3', '4', '5', '6', '7', '8']))
     expect(v.count).toBeDefined()
     expect(v.payload).toBeNull()
   })
