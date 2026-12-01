@@ -18,14 +18,85 @@ substitutions:
   # ID inexistente devolve 200 com stub genérico (~427 KB); ID válido devolve
   # ~520 KB. Existir na UI do GA não basta — o fluxo anterior dava 404.
   _GA_MEASUREMENT_ID: G-VXMSFJHLQ9
+  # ---------------------------------------------------------------------------
+  # Rebuild diário (Epic 33, story 33.30). Runbook:
+  #   bmad/_bmad-output/implementation-artifacts/epic-33-runbook-rebuild.md
+  # As duas opções vêm DESLIGADAS: o release por tag constrói como antes (só
+  # ganha RELEASE_TAG no deploy e a gravação da tag nova no agendamento).
+  # O agendamento das 07:30 (America/Sao_Paulo) chama este build pelo gatilho
+  # com tagName = tag no ar, _REBUILD=true e _SYNC=true.
+  # ---------------------------------------------------------------------------
+  # _REBUILD=true: confere que a tag pedida ($TAG_NAME) é a tag no ar
+  # (RELEASE_TAG do serviço) e falha se divergir — nunca publica código antigo.
+  _REBUILD: 'false'
+  # _SYNC=true: roda o Sync da IAra (apps/iara/jobs/sync/run.ts, o mesmo Sync
+  # do botão "Sincronizar") ANTES do next build. Saída != 0 derruba o build.
+  _SYNC: 'false'
+  # Ambiente do Sync (mesmos valores do serviço iara-prod). O banco é o
+  # _FIRESTORE_DATABASE_ID acima. O usuário fixa de quem é o OAuth do canal
+  # (o mesmo MEDIAKIT_YOUTUBE_USER_ID do job mediakit-collector).
+  _SYNC_PODCAST_ID: pptnc
+  _SYNC_YOUTUBE_USER_ID: '111950964139872742710'
+  _SYNC_IMAGES_BUCKET: iara-images
+  # Agendamento do Cloud Scheduler que dispara o rebuild; depois de cada
+  # release o build grava nele a tag nova (step 6).
+  _REBUILD_SCHEDULER_JOB: site-rebuild-daily
 
 steps:
+  # Step 0: Conferência de tag (só com _REBUILD=true)
+  # O corpo do agendamento guarda a tag; se ela não for a tag no ar
+  # (RELEASE_TAG gravado no serviço pelo deploy de release), o build para aqui.
+  - id: check-release-tag
+    name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        if [ "${_REBUILD}" != "true" ]; then
+          echo "[rebuild] _REBUILD=${_REBUILD}: build de release, sem conferência de tag"
+          exit 0
+        fi
+        bash apps/web/scripts/rebuild/check-release-tag.sh "$TAG_NAME" "${_SERVICE_NAME}" "${_REGION}"
+
   # Step 1: Install Dependencies with pnpm
+  # (instala os 6 projetos do workspace, inclusive apps/iara com o tsx que o
+  # Sync do step seguinte usa)
   - name: 'node:20-alpine'
     entrypoint: 'sh'
     args:
       - '-c'
       - 'corepack enable && pnpm install --frozen-lockfile'
+
+  # Step 1b: Sync da IAra (só com _SYNC=true), antes de qualquer construção
+  # Roda o mesmo Sync do botão "Sincronizar" contra o banco de produção, com o
+  # OAuth do dono do canal guardado no banco (renova quando expirado). Credencial
+  # do Google Cloud = conta de serviço do build (Firestore, Vertex, Storage).
+  # Saída != 0 => o build falha aqui e nada é publicado.
+  - id: sync-iara
+    name: 'node:20-alpine'
+    entrypoint: 'sh'
+    args:
+      - '-c'
+      - |
+        set -e
+        if [ "${_SYNC}" != "true" ]; then
+          echo "[sync] _SYNC=${_SYNC}: Sync da IAra não executado"
+          exit 0
+        fi
+        corepack enable
+        pnpm --filter iara exec tsx jobs/sync/run.ts
+    env:
+      - 'NODE_ENV=production'
+      - 'GCP_PROJECT_ID=$PROJECT_ID'
+      - 'GCP_REGION=${_REGION}'
+      - 'FIRESTORE_DATABASE_ID=${_FIRESTORE_DATABASE_ID}'
+      - 'PODCAST_ID=${_SYNC_PODCAST_ID}'
+      - 'NEWSLETTER_IMAGES_BUCKET=${_SYNC_IMAGES_BUCKET}'
+      - 'ENVIRONMENT=PRD'
+      - 'SYNC_YOUTUBE_USER_ID=${_SYNC_YOUTUBE_USER_ID}'
+    secretEnv:
+      - 'AUTH_GOOGLE_ID'
+      - 'AUTH_GOOGLE_SECRET'
 
   # Step 2: Build Next.js (SSG happens here with Firestore access)
   - name: 'node:20-alpine'
@@ -50,6 +121,22 @@ steps:
       - '-t'
       - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:stable'
       - '.'
+
+  # Step 3b: Nova conferência de tag (só com _REBUILD=true), antes do push
+  # O push troca a imagem :stable que o deploy usa. Se um release terminou
+  # enquanto este rebuild construía, a tag no ar mudou: o rebuild para aqui e
+  # o release vence.
+  - id: recheck-release-tag
+    name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        if [ "${_REBUILD}" != "true" ]; then
+          echo "[rebuild] _REBUILD=${_REBUILD}: build de release, sem conferência de tag"
+          exit 0
+        fi
+        bash apps/web/scripts/rebuild/check-release-tag.sh "$TAG_NAME" "${_SERVICE_NAME}" "${_REGION}"
 
   # Step 4: Push to Artifact Registry
   - name: 'gcr.io/cloud-builders/docker'
@@ -76,8 +163,38 @@ steps:
       - '${_SERVICE_ACCOUNT}'
       # Runtime DB selection. --update-env-vars merges (não apaga UPSTASH/RESEND/
       # YOUTUBE_API_KEY/etc — runtime envs persistem na revisão do Cloud Run).
+      # RELEASE_TAG = tag publicada; o rebuild diário confere contra ela (step 0).
       - '--update-env-vars'
-      - 'FIRESTORE_DATABASE_ID=${_FIRESTORE_DATABASE_ID}'
+      - 'FIRESTORE_DATABASE_ID=${_FIRESTORE_DATABASE_ID},RELEASE_TAG=$TAG_NAME'
+
+  # Step 6: Release => grava a tag nova no corpo do agendamento do rebuild
+  # Só em build de release (_REBUILD != true) e só se o agendamento existir.
+  # Troca apenas source.tagName do corpo; o resto fica como o runbook criou.
+  - id: update-rebuild-schedule
+    name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        if [ "${_REBUILD}" = "true" ]; then
+          echo "[rebuild] build de rebuild: agendamento não muda"
+          exit 0
+        fi
+        if [ -z "$TAG_NAME" ]; then
+          echo "[rebuild] build sem tag: agendamento não muda"
+          exit 0
+        fi
+        bash apps/web/scripts/rebuild/update-rebuild-schedule.sh "$TAG_NAME" "${_REBUILD_SCHEDULER_JOB}" "${_REGION}"
+
+availableSecrets:
+  secretManager:
+    # Cliente OAuth do Google da IAra (mesmos valores do serviço iara-prod),
+    # usado pelo Sync para renovar o token do canal. Pré-requisito no runbook:
+    # os dois secrets precisam existir ANTES do próximo build deste arquivo.
+    - versionName: 'projects/$PROJECT_ID/secrets/iara-auth-google-id/versions/latest'
+      env: 'AUTH_GOOGLE_ID'
+    - versionName: 'projects/$PROJECT_ID/secrets/iara-auth-google-secret/versions/latest'
+      env: 'AUTH_GOOGLE_SECRET'
 
 images:
   - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:${_TAG}'
