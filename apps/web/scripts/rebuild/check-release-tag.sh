@@ -14,8 +14,11 @@ REQUESTED_TAG="${1:-}"
 SERVICE="${2:?serviço obrigatório}"
 REGION="${3:?região obrigatória}"
 
-LIVE_TAG=$(gcloud run services describe "$SERVICE" --region "$REGION" --format=json \
-  | python3 -c 'import json,sys; env=json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0].get("env",[]); print(next((e.get("value","") for e in env if e["name"]=="RELEASE_TAG"),""))')
+# Sem python3 (a imagem cloud-sdk:latest não traz mais): env achatado em CSV.
+ENV_CSV=$(gcloud run services describe "$SERVICE" --region "$REGION" \
+  --flatten='spec.template.spec.containers[0].env' \
+  --format='csv[no-heading](spec.template.spec.containers[0].env.name,spec.template.spec.containers[0].env.value)')
+LIVE_TAG=$(printf '%s\n' "$ENV_CSV" | awk -F, '$1=="RELEASE_TAG"{print $2}')
 
 echo "[rebuild] tag pedida: '${REQUESTED_TAG}' | tag no ar (RELEASE_TAG de ${SERVICE}): '${LIVE_TAG}'"
 
