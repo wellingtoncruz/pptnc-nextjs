@@ -18,7 +18,7 @@ JOB="${2:?agendamento obrigatório}"
 REGION="${3:?região obrigatória}"
 
 ERR_FILE=$(mktemp)
-if ! DESC=$(gcloud scheduler jobs describe "$JOB" --location "$REGION" --format=json 2>"$ERR_FILE"); then
+if ! BODY_B64=$(gcloud scheduler jobs describe "$JOB" --location "$REGION" --format='value(httpTarget.body)' 2>"$ERR_FILE"); then
   if grep -q "NOT_FOUND" "$ERR_FILE"; then
     echo "[rebuild] agendamento ${JOB} não existe: nada a atualizar"
     exit 0
@@ -27,15 +27,14 @@ if ! DESC=$(gcloud scheduler jobs describe "$JOB" --location "$REGION" --format=
   exit 1
 fi
 
-BODY=$(printf '%s' "$DESC" | python3 -c '
-import base64, json, sys
-job = json.load(sys.stdin)
-body = json.loads(base64.b64decode(job["httpTarget"]["body"]))
-if not isinstance(body.get("source"), dict) or "tagName" not in body["source"]:
-    sys.exit("[rebuild] ERRO: corpo do agendamento sem source.tagName")
-body["source"]["tagName"] = sys.argv[1]
-print(json.dumps(body, separators=(",", ":")))
-' "$TAG")
+# Sem python3 (a imagem cloud-sdk:latest não traz mais): o corpo é o JSON
+# compacto do runbook, com um único "tagName"; troca-se só o valor dele.
+OLD_BODY=$(printf '%s' "$BODY_B64" | base64 -d)
+if [ "$(printf '%s' "$OLD_BODY" | grep -o '"tagName":"[^"]*"' | wc -l)" -ne 1 ]; then
+  echo "[rebuild] ERRO: corpo do agendamento sem exatamente um source.tagName" >&2
+  exit 1
+fi
+BODY=$(printf '%s' "$OLD_BODY" | sed "s/\"tagName\":\"[^\"]*\"/\"tagName\":\"${TAG}\"/")
 
 gcloud scheduler jobs update http "$JOB" --location "$REGION" --message-body="$BODY" >/dev/null
 echo "[rebuild] agendamento ${JOB} aponta para ${TAG}"
