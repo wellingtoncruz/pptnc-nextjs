@@ -647,4 +647,76 @@ describe('SettingsPageClient', () => {
       expect(screen.getByText('Duration error')).toBeInTheDocument()
     })
   })
+
+  describe('prompts de ingestão de notícias', () => {
+    const features = {
+      editorial: true, news: true, includeLivestreams: false, socialMedia: false, adwords: false, newsletter: false,
+      site: false, llmDebugMode: false, socialPublish: false, thumbnailGeneration: false, extraImagesGeneration: false,
+      youtubePublish: false, syncRemovesDeletedVideos: false,
+    }
+    const labels = [
+      'Redação Rede Social',
+      'Imagem',
+      'Ingestão: classificar e-mail',
+      'Ingestão: extrair notícias',
+      'Ingestão: comparar notícias',
+      'Ingestão: atualizar notícia',
+    ]
+
+    it('mostra os 4 campos novos depois dos 2 atuais', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(<SettingsPageClient podcast={{ ...mockPodcast, features }} />)
+
+      await user.click(screen.getByText('Prompts por Recurso'))
+      await waitFor(() => expect(screen.getByText(labels[5])).toBeInTheDocument())
+
+      const headings = screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)
+      const first = headings.indexOf(labels[0])
+      expect(headings.slice(first, first + 6)).toEqual(labels)
+    })
+
+    it('não mostra os campos com Notícias desligada', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(<SettingsPageClient podcast={{ ...mockPodcast, features: { ...features, news: false } }} />)
+
+      await user.click(screen.getByText('Prompts por Recurso'))
+      await waitFor(() => expect(screen.getByText('Texto do episódio')).toBeInTheDocument())
+
+      expect(screen.queryByText(labels[2])).not.toBeInTheDocument()
+    })
+
+    it.each(['news_classify', 'news_extract', 'news_compare', 'news_merge'] as const)(
+      'salvar %s mantém os outros 5',
+      async (field) => {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+        const news = Object.fromEntries(
+          ['news_social', 'news_image', 'news_classify', 'news_extract', 'news_compare', 'news_merge'].map((key) => [
+            key,
+            { description: `texto ${key}`, expectedOutput: `saída ${key}` },
+          ])
+        )
+        render(
+          <SettingsPageClient podcast={{ ...mockPodcast, features, prompts: { ...DEFAULT_PROMPTS, news } }} />
+        )
+
+        await user.click(screen.getByText('Prompts por Recurso'))
+        await waitFor(() => expect(screen.getByText(labels[5])).toBeInTheDocument())
+
+        const textarea = document.getElementById(`news-${field}-description`) as HTMLTextAreaElement
+        await user.clear(textarea)
+        await user.type(textarea, 'novo')
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1500)
+        })
+        await waitFor(() => expect(global.fetch).toHaveBeenCalled())
+
+        const calls = vi.mocked(global.fetch).mock.calls
+        const body = JSON.parse(calls[calls.length - 1][1]?.body as string)
+        expect(body.prompts.news).toEqual({
+          ...news,
+          [field]: { description: 'novo', expectedOutput: `saída ${field}` },
+        })
+      }
+    )
+  })
 })

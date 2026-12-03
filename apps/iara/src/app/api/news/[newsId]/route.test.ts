@@ -47,6 +47,23 @@ describe('GET /api/news/[newsId]', () => {
     expect(body.data.titulo).toBe('Test News')
   })
 
+  it('devolve as datas em texto ISO', async () => {
+    mockGetNewsById.mockResolvedValue({
+      id: 'news-1',
+      importedAt: { toDate: () => new Date('2026-12-01T10:00:00Z') },
+      contentUpdatedAt: { toDate: () => new Date('2026-12-02T10:00:00Z') },
+      socialUpdatedAt: { toDate: () => new Date('2026-12-03T10:00:00Z') },
+    })
+
+    const request = new NextRequest('http://localhost/api/news/news-1')
+    const response = await GET(request, { params: Promise.resolve({ newsId: 'news-1' }) })
+    const body = await response.json()
+
+    expect(body.data.importedAt).toBe('2026-12-01T10:00:00.000Z')
+    expect(body.data.contentUpdatedAt).toBe('2026-12-02T10:00:00.000Z')
+    expect(body.data.socialUpdatedAt).toBe('2026-12-03T10:00:00.000Z')
+  })
+
   it('returns 404 when not found', async () => {
     mockGetNewsById.mockResolvedValue(null)
 

@@ -128,6 +128,25 @@ describe('GET /api/news', () => {
       expect(json.data.totalCount).toBe(25)
     })
 
+    it('devolve as datas novas em texto ISO e omite as ausentes', async () => {
+      const importedAt = { toDate: () => new Date('2026-12-01T10:00:00Z') }
+      mockListNews.mockResolvedValue({
+        items: [
+          { id: 'news-1', importedAt, contentUpdatedAt: { toDate: () => new Date('2026-12-02T10:00:00Z') } },
+          { id: 'news-2', importedAt },
+        ] as never,
+        nextCursor: null,
+        totalCount: 2,
+      })
+
+      const response = await GET(createRequest() as never)
+      const json = await response.json()
+
+      expect(json.data.items[0].contentUpdatedAt).toBe('2026-12-02T10:00:00.000Z')
+      expect(json.data.items[1]).not.toHaveProperty('contentUpdatedAt')
+      expect(json.data.items[1]).not.toHaveProperty('socialUpdatedAt')
+    })
+
     it('returns null nextCursor when no more pages', async () => {
       mockListNews.mockResolvedValue({ items: [], nextCursor: null, totalCount: 0 })
 

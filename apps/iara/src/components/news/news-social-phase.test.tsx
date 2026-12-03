@@ -416,4 +416,77 @@ describe('NewsSocialPhase', () => {
       expect(onDataUpdate).toHaveBeenCalled()
     })
   })
+
+  describe('aviso de notícia atualizada depois do post', () => {
+    const BEFORE = '2026-12-01T10:00:00.000Z' as never
+    const AFTER = '2026-12-02T10:00:00.000Z' as never
+    const WARNING = 'Esta notícia foi atualizada depois deste post. Revise o texto.'
+    const onDataUpdate = vi.fn().mockResolvedValue(undefined)
+
+    it('aparece e não altera o post', () => {
+      const news = { ...baseNews, social: 'Meu post', contentUpdatedAt: AFTER, socialUpdatedAt: BEFORE }
+      render(<NewsSocialPhase news={news} onDataUpdate={onDataUpdate} />)
+
+      expect(screen.getByText(WARNING)).toBeInTheDocument()
+      expect(screen.getByTestId('social-editor')).toHaveValue('Meu post')
+      expect(vi.mocked(fetch)).not.toHaveBeenCalled()
+    })
+
+    it('aparece no post antigo, sem data gravada', () => {
+      const news = { ...baseNews, social: 'Meu post', contentUpdatedAt: AFTER }
+      render(<NewsSocialPhase news={news} onDataUpdate={onDataUpdate} />)
+
+      expect(screen.getByText(WARNING)).toBeInTheDocument()
+    })
+
+    it.each([
+      ['sem campos novos', {}],
+      ['com post mais novo', { contentUpdatedAt: BEFORE, socialUpdatedAt: AFTER }],
+    ])('não aparece em notícia %s', (_name, dates) => {
+      render(<NewsSocialPhase news={{ ...baseNews, social: 'Meu post', ...dates }} onDataUpdate={onDataUpdate} />)
+
+      expect(screen.queryByText(WARNING)).not.toBeInTheDocument()
+    })
+
+    it('some depois que a edição é salva, e volta se a notícia mudar de novo', async () => {
+      vi.mocked(fetch).mockResolvedValue({ ok: true } as Response)
+      const user = userEvent.setup()
+      const news = { ...baseNews, social: 'Meu post', contentUpdatedAt: BEFORE }
+      const { rerender } = render(<NewsSocialPhase news={news} onDataUpdate={onDataUpdate} />)
+
+      await user.type(screen.getByTestId('social-editor'), '!')
+      expect(screen.getByText(WARNING)).toBeInTheDocument()
+
+      await waitFor(() => expect(screen.queryByText(WARNING)).not.toBeInTheDocument(), { timeout: 3000 })
+      expect(screen.getByTestId('social-editor')).toHaveValue('Meu post!')
+
+      rerender(<NewsSocialPhase news={{ ...news, contentUpdatedAt: AFTER }} onDataUpdate={onDataUpdate} />)
+      expect(screen.getByText(WARNING)).toBeInTheDocument()
+    })
+
+    it('continua se a edição não foi salva', async () => {
+      vi.mocked(fetch).mockResolvedValue({ ok: false } as Response)
+      const user = userEvent.setup()
+      const news = { ...baseNews, social: 'Meu post', contentUpdatedAt: AFTER }
+      render(<NewsSocialPhase news={news} onDataUpdate={onDataUpdate} />)
+
+      await user.type(screen.getByTestId('social-editor'), '!')
+      await waitFor(() => expect(screen.getByText('Erro ao salvar')).toBeInTheDocument(), { timeout: 3000 })
+
+      expect(screen.getByText(WARNING)).toBeInTheDocument()
+    })
+
+    it('some depois que o post é refeito', async () => {
+      const user = userEvent.setup()
+      const news = { ...baseNews, social: 'Meu post', contentUpdatedAt: AFTER }
+      render(<NewsSocialPhase news={news} onDataUpdate={onDataUpdate} />)
+
+      await user.click(screen.getByTestId('regenerate-social-button'))
+      mockGenerateSuccess('Post novo')
+      await user.click(screen.getByTestId('confirm-regenerate-button'))
+
+      await waitFor(() => expect(screen.getByTestId('social-editor')).toHaveValue('Post novo'))
+      expect(screen.queryByText(WARNING)).not.toBeInTheDocument()
+    })
+  })
 })

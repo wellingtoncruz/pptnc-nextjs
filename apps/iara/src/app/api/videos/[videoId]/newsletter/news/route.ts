@@ -18,7 +18,7 @@ import {
 } from '@/lib/api/video-field-handler'
 import { PODCAST_ID } from '@/lib/firebase/config'
 import { createJob } from '@/lib/firebase/jobs-admin'
-import { listNewsByDate } from '@/lib/firebase/news-admin'
+import { listNewsByDate, syncNewsletterUsage } from '@/lib/firebase/news-admin'
 import { getNewsletterData, saveNewsletterData } from '@/lib/firebase/newsletter-admin'
 import { getPodcastAdmin } from '@/lib/firebase/podcasts-admin'
 import { getVideoAdmin } from '@/lib/firebase/videos-admin'
@@ -31,6 +31,7 @@ import { log } from '@/lib/logger'
 import { InvalidNewsletterTransitionError, transition } from '@/lib/newsletter'
 import { NewsletterNewsItemSchema, NewsletterNewsLLMResponseSchema } from '@/lib/schemas'
 import type { News } from '@/types/news'
+import type { NewsletterNewsCandidate } from '@/types/newsletter'
 import type { Podcast } from '@/types/podcast'
 
 export const runtime = 'nodejs'
@@ -48,6 +49,14 @@ function mapNewsToNewsletterItem(news: News) {
     source: news.fonte.nome,
     url: news.fonte.url,
     publishedAt: news.data,
+  }
+}
+
+/** Candidata da seleção, com a marca de já usada em OUTRA edição. */
+function mapNewsToCandidate(news: News, videoId: string): NewsletterNewsCandidate {
+  return {
+    ...mapNewsToNewsletterItem(news),
+    alreadyUsed: (news.usedInNewsletters ?? []).some((id) => id !== videoId),
   }
 }
 
@@ -78,7 +87,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     // Seleção (fetch D-2 + filtro LLM quando >=10). Compartilhada entre sync e
     // async (Epic 27). O LLM (parte lenta) só roda com >=10 candidatos.
     const runSelection = async (): Promise<{
-      payload: { items: ReturnType<typeof mapNewsToNewsletterItem>[]; totalFound: number; llmFiltered: boolean }
+      payload: { items: NewsletterNewsCandidate[]; totalFound: number; llmFiltered: boolean }
     }> => {
     // Fetch news from the last 48 hours (D-2 range from current time)
     const now = new Date()
@@ -93,7 +102,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     const allNews = await listNewsByDate(PODCAST_ID, rangeStart, now)
 
     // Map to EN format
-    let candidates = allNews.map(mapNewsToNewsletterItem)
+    let candidates = allNews.map((news) => mapNewsToCandidate(news, videoId))
     const totalFound = candidates.length
     let llmFiltered = false
 
@@ -270,6 +279,17 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Ne
       news: selectedNews,
       newsSkipped: isSkip,
     })
+
+    // A marca "já usada" é secundária: se falhar, a seleção salva continua valendo.
+    try {
+      await syncNewsletterUsage(PODCAST_ID, videoId, selectedNews.map((item) => item.id))
+    } catch (error) {
+      log('ERROR', 'Failed to sync newsletter usage marks', {
+        videoId,
+        newsIds: selectedNews.map((item) => item.id),
+        error: error instanceof Error ? error.message : 'Unknown error',
+      })
+    }
 
     log('INFO', isSkip ? 'Newsletter news skipped' : 'Newsletter news selection confirmed', {
       videoId,

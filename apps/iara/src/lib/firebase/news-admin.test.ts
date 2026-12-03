@@ -9,6 +9,7 @@ const mockWhere = vi.fn()
 const mockListByDateGet = vi.fn()
 const mockNewsDocGet = vi.fn()
 const mockNewsDocUpdate = vi.fn()
+const mockNewsDoc = vi.fn()
 
 vi.mock('firebase-admin/firestore', () => ({
   Timestamp: {
@@ -22,6 +23,8 @@ vi.mock('firebase-admin/firestore', () => ({
   FieldValue: {
     vector: vi.fn((v: number[]) => ({ _vector: v })),
     serverTimestamp: vi.fn(() => 'SERVER_TIMESTAMP'),
+    arrayUnion: vi.fn((v: string) => `UNION:${v}`),
+    arrayRemove: vi.fn((v: string) => `REMOVE:${v}`),
   },
 }))
 
@@ -33,7 +36,7 @@ vi.mock('./admin', () => ({
           orderBy: mockOrderBy,
           where: mockWhere,
           count: vi.fn(() => ({ get: mockCountGet })),
-          doc: vi.fn(() => ({ get: mockNewsDocGet, update: mockNewsDocUpdate })),
+          doc: vi.fn((newsId: string) => mockNewsDoc(newsId) ?? { get: mockNewsDocGet, update: mockNewsDocUpdate }),
         })),
       })),
     })),
@@ -44,7 +47,7 @@ vi.mock('@/lib/logger', () => ({
   log: vi.fn(),
 }))
 
-import { listNews, listNewsByDate, searchNews, getNewsEmbedding, updateNewsEmbedding, updateNewsRelatedVideos, getNewsById, updateNewsFields, updateNewsImageFields } from './news-admin'
+import { listNews, listNewsByDate, searchNews, getNewsEmbedding, updateNewsEmbedding, updateNewsRelatedVideos, getNewsById, updateNewsFields, updateNewsImageFields, syncNewsletterUsage } from './news-admin'
 
 function createTimestamp(date: Date) {
   return {
@@ -576,6 +579,7 @@ describe('updateNewsFields (Story 18.4)', () => {
 
     expect(mockNewsDocUpdate).toHaveBeenCalledWith({
       social: 'Novo texto editado',
+      socialUpdatedAt: 'SERVER_TIMESTAMP',
       updatedAt: 'SERVER_TIMESTAMP',
     })
     expect(mockNewsDocGet).not.toHaveBeenCalled()
@@ -607,6 +611,7 @@ describe('updateNewsFields (Story 18.4)', () => {
     expect(mockNewsDocUpdate).toHaveBeenCalledWith({
       selected_video: 'same-video',
       social: 'Updated text',
+      socialUpdatedAt: 'SERVER_TIMESTAMP',
       updatedAt: 'SERVER_TIMESTAMP',
     })
   })
@@ -657,5 +662,81 @@ describe('updateNewsImageFields (Story 18.8)', () => {
       imagePrompt: null,
       updatedAt: 'SERVER_TIMESTAMP',
     })
+  })
+})
+
+describe('updateNewsFields — socialUpdatedAt', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockNewsDocUpdate.mockResolvedValue(undefined)
+  })
+
+  it('não grava a data quando o post é apagado', async () => {
+    await updateNewsFields('pptnc', 'news-1', { social: null })
+
+    expect(mockNewsDocUpdate).toHaveBeenCalledWith({ social: null, updatedAt: 'SERVER_TIMESTAMP' })
+  })
+})
+
+describe('syncNewsletterUsage', () => {
+  const markedQuery = vi.fn()
+  let updates: Record<string, unknown>
+  let failing: string[]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    updates = {}
+    failing = []
+    mockNewsDoc.mockImplementation((newsId: string) => ({
+      update: async (data: unknown) => {
+        if (failing.includes(newsId)) throw new Error(`sem ${newsId}`)
+        updates[newsId] = data
+      },
+    }))
+    mockWhere.mockReturnValue({ get: markedQuery })
+    markedQuery.mockResolvedValue({ docs: [] })
+  })
+
+  const added = { usedInNewsletters: 'UNION:video-1', updatedAt: 'SERVER_TIMESTAMP' }
+  const removed = { usedInNewsletters: 'REMOVE:video-1', updatedAt: 'SERVER_TIMESTAMP' }
+
+  it('marca cada notícia escolhida, sem tocar em outro campo', async () => {
+    await syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])
+
+    expect(updates).toEqual({ n1: added, n2: added, n3: added })
+  })
+
+  it('tira a marca só das que saíram', async () => {
+    markedQuery.mockResolvedValue({ docs: [{ id: 'n1' }, { id: 'velha' }] })
+
+    await syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])
+
+    expect(mockWhere).toHaveBeenCalledWith('usedInNewsletters', 'array-contains', 'video-1')
+    expect(updates).toEqual({ n1: added, n2: added, n3: added, velha: removed })
+  })
+
+  it('tira todas as marcas quando a fase é pulada', async () => {
+    markedQuery.mockResolvedValue({ docs: [{ id: 'n1' }, { id: 'n2' }] })
+
+    await syncNewsletterUsage('pptnc', 'video-1', [])
+
+    expect(updates).toEqual({ n1: removed, n2: removed })
+  })
+
+  it('uma falha não impede as outras e é avisada no fim', async () => {
+    failing = ['n2']
+    markedQuery.mockResolvedValue({ docs: [{ id: 'velha' }] })
+
+    await expect(syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])).rejects.toThrow('sem n2')
+
+    expect(updates).toEqual({ n1: added, n3: added, velha: removed })
+  })
+
+  it('marca as escolhidas mesmo se a busca das antigas falhar', async () => {
+    markedQuery.mockRejectedValue(new Error('busca falhou'))
+
+    await expect(syncNewsletterUsage('pptnc', 'video-1', ['n1'])).rejects.toThrow('busca falhou')
+
+    expect(updates).toEqual({ n1: added })
   })
 })

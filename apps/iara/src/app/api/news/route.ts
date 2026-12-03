@@ -19,6 +19,7 @@ import { auth } from '@/lib/auth'
 import { PODCAST_ID } from '@/lib/firebase/config'
 import { listNews, searchNews } from '@/lib/firebase/news-admin'
 import { log } from '@/lib/logger'
+import { serializeNews } from '@/lib/news/serialize-news'
 
 export const runtime = 'nodejs'
 
@@ -50,10 +51,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       ? await searchNews(PODCAST_ID, search.trim(), { cursor, limit })
       : await listNews(PODCAST_ID, { cursor, limit })
 
-    const items = result.items.map(item => ({
-      ...item,
-      importedAt: item.importedAt.toDate().toISOString(),
-    }))
+    const items = result.items.map(serializeNews)
 
     return NextResponse.json({
       data: {

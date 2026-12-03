@@ -38,6 +38,16 @@ export const NewsSchema = z.object({
   // Story 18.8 — Image generation fields
   imageUrl: z.string().optional(),
   imagePrompt: z.string().optional(),
+  // Ingestão de notícias — campos opcionais, com `.catch()`: um valor inesperado
+  // do job externo não pode esconder a notícia inteira.
+  /** Todas as fontes da notícia. `fonte` continua sendo a primeira. */
+  fontes: z.array(NewsSourceSchema.catch({ nome: '', url: '' })).optional().catch(undefined),
+  /** Quando o job reescreveu o texto da notícia. */
+  contentUpdatedAt: TimestampSchema.optional().catch(undefined),
+  /** Quando o post foi gerado ou editado pela última vez. */
+  socialUpdatedAt: TimestampSchema.optional().catch(undefined),
+  /** IDs dos episódios cujas newsletters usam esta notícia. */
+  usedInNewsletters: z.array(z.string()).optional().catch(undefined),
 })
 
 // ============================================================================

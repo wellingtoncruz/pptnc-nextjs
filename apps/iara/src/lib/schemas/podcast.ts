@@ -221,11 +221,17 @@ export const ReelPromptsSchema = z.object({
 /**
  * News prompts - prompts for news-related features.
  *
- * Includes: news_social (social media copy generation from news + episode)
+ * Includes: news_social (social media copy generation from news + episode),
+ * news_image, e os 4 prompts de ingestão lidos pelo job `inbox-processor`:
+ * news_classify, news_extract, news_compare e news_merge. A IAra só os edita.
  */
 export const NewsPromptsSchema = z.object({
   news_social: PromptFieldSchema.optional(),
   news_image: PromptFieldSchema.optional(),
+  news_classify: PromptFieldSchema.optional(),
+  news_extract: PromptFieldSchema.optional(),
+  news_compare: PromptFieldSchema.optional(),
+  news_merge: PromptFieldSchema.optional(),
 })
 
 /**
@@ -376,6 +382,10 @@ export const DEFAULT_REEL_PROMPTS = {
 export const DEFAULT_NEWS_PROMPTS = {
   news_social: { ...DEFAULT_PROMPT_FIELD },
   news_image: { ...DEFAULT_PROMPT_FIELD },
+  news_classify: { ...DEFAULT_PROMPT_FIELD },
+  news_extract: { ...DEFAULT_PROMPT_FIELD },
+  news_compare: { ...DEFAULT_PROMPT_FIELD },
+  news_merge: { ...DEFAULT_PROMPT_FIELD },
 }
 
 /**

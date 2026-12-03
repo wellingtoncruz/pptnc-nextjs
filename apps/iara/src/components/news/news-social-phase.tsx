@@ -1,12 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertCircle, Check, Copy, ImageIcon, Loader2, RefreshCw } from 'lucide-react'
+import { AlertCircle, AlertTriangle, Check, Copy, ImageIcon, Loader2, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { useAutoSave } from '@/hooks/use-auto-save'
 import { useNewsImage } from '@/hooks/use-news-image'
 import { runAsyncJob } from '@/lib/jobs/run-async-job'
+import { isPostOutdated, newsDateToMillis } from '@/lib/news/news-dates'
 import type { News } from '@/types/news'
 
 interface NewsSocialPhaseProps {
@@ -34,6 +35,12 @@ export function NewsSocialPhase({ news, onDataUpdate }: NewsSocialPhaseProps) {
     generateImage,
   } = useNewsImage(news.id, news.imageUrl)
 
+  // Versão da notícia que o post já cobre. Salvar não recarrega `news` (isso
+  // sobrescreveria o que está sendo digitado), então o aviso some por aqui.
+  const contentVersion = newsDateToMillis(news.contentUpdatedAt)
+  const [reviewedVersion, setReviewedVersion] = useState<number | null>(null)
+  const showOutdatedWarning = isPostOutdated(news) && reviewedVersion !== contentVersion
+
   const saveFn = useCallback(async (text: string) => {
     const response = await fetch(`/api/news/${news.id}`, {
       method: 'PATCH',
@@ -43,7 +50,8 @@ export function NewsSocialPhase({ news, onDataUpdate }: NewsSocialPhaseProps) {
     if (!response.ok) {
       throw new Error('Erro ao salvar')
     }
-  }, [news.id])
+    setReviewedVersion(contentVersion)
+  }, [news.id, contentVersion])
 
   const { saveStatus, save: flushSave, resetValue } = useAutoSave(localText, saveFn)
 
@@ -69,6 +77,7 @@ export function NewsSocialPhase({ news, onDataUpdate }: NewsSocialPhaseProps) {
       const generatedText = data?.social ?? ''
       setLocalText(generatedText)
       resetValue(generatedText)
+      setReviewedVersion(contentVersion)
 
       await onDataUpdate()
     } catch (err) {
@@ -76,7 +85,7 @@ export function NewsSocialPhase({ news, onDataUpdate }: NewsSocialPhaseProps) {
     } finally {
       setIsGenerating(false)
     }
-  }, [news.id, onDataUpdate, resetValue])
+  }, [news.id, contentVersion, onDataUpdate, resetValue])
 
   // Auto-generate on mount if social is null
   useEffect(() => {
@@ -216,6 +225,20 @@ export function NewsSocialPhase({ news, onDataUpdate }: NewsSocialPhaseProps) {
         <div className="shrink-0 flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-6 py-2" data-testid="social-inline-error">
           <AlertCircle className="size-4 text-destructive shrink-0" />
           <p className="text-xs text-destructive">{error}</p>
+        </div>
+      )}
+
+      {/* A notícia mudou depois do post — o post não é alterado */}
+      {showOutdatedWarning && (
+        <div
+          role="status"
+          className="shrink-0 flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-6 py-2"
+          data-testid="social-outdated-warning"
+        >
+          <AlertTriangle className="size-4 text-amber-500 shrink-0" />
+          <p className="text-xs text-amber-500">
+            Esta notícia foi atualizada depois deste post. Revise o texto.
+          </p>
         </div>
       )}
 

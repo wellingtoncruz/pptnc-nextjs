@@ -74,4 +74,32 @@ describe('NewsViewPhase', () => {
     expect(screen.queryByText('Resumo')).not.toBeInTheDocument()
     expect(screen.queryByText('Comentários')).not.toBeInTheDocument()
   })
+
+  it('mostra todas as fontes, cada uma com seu link', () => {
+    const fontes = [
+      { nome: 'TechCrunch', url: 'https://techcrunch.com/a' },
+      { nome: 'The Verge', url: 'https://theverge.com/b' },
+      { nome: 'Wired', url: 'https://wired.com/c' },
+    ]
+
+    render(<NewsViewPhase news={{ ...mockNews, fontes }} onFindEpisodes={vi.fn()} />)
+
+    const links = screen.getAllByRole('link')
+    expect(links.map((l) => [l.textContent, l.getAttribute('href')])).toEqual(
+      fontes.map((f) => [f.nome, f.url])
+    )
+  })
+
+  it.each([
+    ['ausente', undefined],
+    ['vazia', []],
+    ['só com fontes em branco', [{ nome: '', url: '' }]],
+  ])('notícia com lista de fontes %s mostra a fonte única', (_name, fontes) => {
+    const { container: expected } = render(<NewsViewPhase news={mockNews} onFindEpisodes={vi.fn()} />)
+    const { container } = render(<NewsViewPhase news={{ ...mockNews, fontes }} onFindEpisodes={vi.fn()} />)
+
+    expect(container.innerHTML).toBe(expected.innerHTML)
+    expect(container.querySelectorAll('a')).toHaveLength(1)
+    expect(container.querySelector('a')).toHaveAttribute('href', 'https://techcrunch.com')
+  })
 })

@@ -503,4 +503,30 @@ describe('NewsletterNewsPhase', () => {
       expect(onStatusChange).toHaveBeenCalledWith('news_selected')
     })
   })
+
+  it('mostra "já usada" só na candidata marcada, que continua selecionável', async () => {
+    const user = userEvent.setup()
+    mockUseNewsletterNews.mockReturnValue(createDefaultHookReturn({
+      newsletterStatus: 'draft',
+      candidates: candidateItems.map((item, i) => ({ ...item, alreadyUsed: i === 1 })),
+    }))
+
+    render(<NewsletterNewsPhase videoId="video-1" newsletterStatus="draft" />)
+
+    expect(screen.getAllByText('já usada')).toHaveLength(1)
+    const checkbox = screen.getByLabelText('Selecionar Notícia 2')
+    await user.click(checkbox)
+    expect(checkbox).toBeChecked()
+  })
+
+  it('não mostra a marca quando nenhuma foi usada', () => {
+    mockUseNewsletterNews.mockReturnValue(createDefaultHookReturn({
+      newsletterStatus: 'draft',
+      candidates: candidateItems,
+    }))
+
+    render(<NewsletterNewsPhase videoId="video-1" newsletterStatus="draft" />)
+
+    expect(screen.queryByText('já usada')).not.toBeInTheDocument()
+  })
 })

@@ -12,6 +12,7 @@ import { auth } from '@/lib/auth'
 import { PODCAST_ID } from '@/lib/firebase/config'
 import { getNewsById, updateNewsFields } from '@/lib/firebase/news-admin'
 import { log } from '@/lib/logger'
+import { serializeNews } from '@/lib/news/serialize-news'
 
 export const runtime = 'nodejs'
 
@@ -57,7 +58,7 @@ export async function GET(
       )
     }
 
-    return NextResponse.json({ data: news })
+    return NextResponse.json({ data: serializeNews(news) })
   } catch (error) {
     log('ERROR', 'Failed to get news', { newsId, error: error instanceof Error ? error.message : 'Unknown' })
     return NextResponse.json(

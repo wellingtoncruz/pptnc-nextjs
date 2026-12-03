@@ -1112,3 +1112,17 @@ describe('maxGuests', () => {
   })
 })
 
+describe('NewsPromptsSchema — prompts de ingestão', () => {
+  it('mantém os 6 campos ao validar o PATCH do podcast', () => {
+    const news = Object.fromEntries(
+      ['news_social', 'news_image', 'news_classify', 'news_extract', 'news_compare', 'news_merge'].map((key) => [
+        key,
+        { description: key, expectedOutput: '' },
+      ])
+    )
+
+    const result = PodcastUpdateSchema.parse({ prompts: { ...validPrompts, news } })
+
+    expect(result.prompts?.news).toEqual(news)
+  })
+})

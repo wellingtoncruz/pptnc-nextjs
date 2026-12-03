@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Loader2, Newspaper } from 'lucide-react'
 
 import { useNewsletterNews } from '@/hooks/use-newsletter-news'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { NewsletterStatus } from '@/lib/newsletter/types'
@@ -235,7 +236,10 @@ export function NewsletterNewsPhase({ videoId, newsletterStatus: externalStatus,
                   aria-label={`Selecionar ${item.title}`}
                 />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium">{item.title}</p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-sm font-medium">{item.title}</p>
+                    {item.alreadyUsed && <Badge variant="secondary">já usada</Badge>}
+                  </div>
                   {item.description && (
                     <p className="text-xs text-muted-foreground line-clamp-2">{item.description}</p>
                   )}

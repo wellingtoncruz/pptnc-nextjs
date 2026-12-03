@@ -2,7 +2,8 @@
  * News Firestore operations using Admin SDK.
  *
  * The news collection is populated by an external pipeline job.
- * Write operations limited to embedding/related_videos (Epic 18).
+ * Write operations limited to embedding/related_videos (Epic 18), the producer's
+ * own fields (episode, post, image) and the newsletter usage mark.
  * Use these functions in Route Handlers and Server Components.
  *
  * CRITICAL: Never expose admin SDK to the client.
@@ -338,6 +339,7 @@ export async function updateNewsRelatedVideos(
  *
  * If `selected_video` is changed to a different value, `social` is set to null (invalidation).
  * If only `social` is updated, no read is needed (direct update).
+ * Gravar um post (gerado ou editado) também grava `socialUpdatedAt`.
  *
  * @param podcastId - The podcast ID
  * @param newsId - The news document ID
@@ -370,8 +372,64 @@ export async function updateNewsFields(
     updatePayload.social = data.social
   }
 
+  if (typeof updatePayload.social === 'string') {
+    updatePayload.socialUpdatedAt = FieldValue.serverTimestamp()
+  }
+
   updatePayload.updatedAt = FieldValue.serverTimestamp()
   await docRef.update(updatePayload)
+}
+
+/**
+ * Deixa a marca `usedInNewsletters` igual à seleção atual da newsletter:
+ * marca as notícias escolhidas e desmarca as que saíram.
+ *
+ * As que saíram são achadas pela própria marca, e não pela seleção salva no
+ * vídeo, porque refazer o draft apaga aquela seleção.
+ *
+ * Uma notícia que falha não impede as outras.
+ *
+ * @param podcastId - The podcast ID
+ * @param videoId - O episódio da newsletter
+ * @param newsIds - IDs das notícias escolhidas (vazio quando a fase foi pulada)
+ * @throws Se alguma marca não foi gravada (depois de tentar todas)
+ */
+export async function syncNewsletterUsage(
+  podcastId: string,
+  videoId: string,
+  newsIds: string[]
+): Promise<void> {
+  const newsRef = getAdminDb().collection('podcasts').doc(podcastId).collection('news')
+  const selectedIds = new Set(newsIds)
+
+  const mark = async (newsId: string, value: FieldValue) => {
+    await newsRef.doc(newsId).update({
+      usedInNewsletters: value,
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+  }
+
+  const unmarkRemoved = async () => {
+    const marked = await newsRef.where('usedInNewsletters', 'array-contains', videoId).get()
+    const removed = marked.docs.filter((doc) => !selectedIds.has(doc.id))
+    const results = await Promise.allSettled(
+      removed.map((doc) => mark(doc.id, FieldValue.arrayRemove(videoId)))
+    )
+    const failed = results.find((r) => r.status === 'rejected')
+    if (failed) throw failed.reason
+  }
+
+  const results = await Promise.allSettled([
+    ...[...selectedIds].map((newsId) => mark(newsId, FieldValue.arrayUnion(videoId))),
+    unmarkRemoved(),
+  ])
+
+  const errors = results
+    .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    .map((r) => (r.reason instanceof Error ? r.reason.message : String(r.reason)))
+  if (errors.length > 0) {
+    throw new Error(`Falha ao marcar notícias usadas: ${errors.join('; ')}`)
+  }
 }
 
 /**

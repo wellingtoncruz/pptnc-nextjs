@@ -534,6 +534,30 @@ export function SettingsPageClient({ podcast, socialNetworks }: SettingsPageClie
                   initialValue={podcast.prompts.news?.news_image ?? DEFAULT_PROMPT_FIELD}
                   onSave={(value) => handleSaveNewsPrompt('news_image', value)}
                 />
+                <PromptFieldEditor
+                  fieldKey="news-news_classify"
+                  label="Ingestão: classificar e-mail"
+                  initialValue={podcast.prompts.news?.news_classify ?? DEFAULT_PROMPT_FIELD}
+                  onSave={(value) => handleSaveNewsPrompt('news_classify', value)}
+                />
+                <PromptFieldEditor
+                  fieldKey="news-news_extract"
+                  label="Ingestão: extrair notícias"
+                  initialValue={podcast.prompts.news?.news_extract ?? DEFAULT_PROMPT_FIELD}
+                  onSave={(value) => handleSaveNewsPrompt('news_extract', value)}
+                />
+                <PromptFieldEditor
+                  fieldKey="news-news_compare"
+                  label="Ingestão: comparar notícias"
+                  initialValue={podcast.prompts.news?.news_compare ?? DEFAULT_PROMPT_FIELD}
+                  onSave={(value) => handleSaveNewsPrompt('news_compare', value)}
+                />
+                <PromptFieldEditor
+                  fieldKey="news-news_merge"
+                  label="Ingestão: atualizar notícia"
+                  initialValue={podcast.prompts.news?.news_merge ?? DEFAULT_PROMPT_FIELD}
+                  onSave={(value) => handleSaveNewsPrompt('news_merge', value)}
+                />
               </div>
             )}
             <div className="space-y-4">

@@ -138,3 +138,46 @@ describe('NewsSchema — Epic 18 fields', () => {
     }
   })
 })
+
+describe('NewsSchema — campos da ingestão', () => {
+  const timestamp = { toDate: () => new Date(), toMillis: () => 0, seconds: 0, nanoseconds: 0 }
+  const oldNews = { id: 'news-1', titulo: 'Título', fonte: { nome: 'A', url: 'https://a.com' }, importedAt: timestamp }
+
+  it('aceita notícia antiga, sem nenhum campo novo', () => {
+    const news = NewsSchema.parse(oldNews)
+
+    expect(news.fontes).toBeUndefined()
+    expect(news.contentUpdatedAt).toBeUndefined()
+    expect(news.socialUpdatedAt).toBeUndefined()
+    expect(news.usedInNewsletters).toBeUndefined()
+  })
+
+  it('lê os campos novos', () => {
+    const fields = {
+      fontes: [{ nome: 'A', url: 'https://a.com' }, { nome: 'B', url: 'https://b.com' }],
+      contentUpdatedAt: timestamp,
+      socialUpdatedAt: timestamp,
+      usedInNewsletters: ['video-1'],
+    }
+
+    expect(NewsSchema.parse({ ...oldNews, ...fields })).toMatchObject(fields)
+  })
+
+  it('valor inesperado nos campos novos não esconde a notícia', () => {
+    const result = NewsSchema.safeParse({
+      ...oldNews,
+      fontes: null,
+      contentUpdatedAt: null,
+      socialUpdatedAt: 'ontem',
+      usedInNewsletters: 'video-1',
+    })
+
+    expect(result.success).toBe(true)
+  })
+
+  it('uma fonte ruim não apaga as outras', () => {
+    const news = NewsSchema.parse({ ...oldNews, fontes: [null, { nome: 'B', url: 'https://b.com' }] })
+
+    expect(news.fontes).toContainEqual({ nome: 'B', url: 'https://b.com' })
+  })
+})
