@@ -17,6 +17,11 @@ const mockNews = {
   importedAt: mockTimestamp as never,
 }
 
+/** Texto da linha de data e fontes, logo abaixo do título. */
+function headerText() {
+  return screen.getByRole('heading', { level: 2 }).nextElementSibling?.textContent
+}
+
 describe('NewsViewPhase', () => {
   it('renders news title and fields', () => {
     render(<NewsViewPhase news={mockNews} onFindEpisodes={vi.fn()} />)
@@ -95,11 +100,28 @@ describe('NewsViewPhase', () => {
     ['vazia', []],
     ['só com fontes em branco', [{ nome: '', url: '' }]],
   ])('notícia com lista de fontes %s mostra a fonte única', (_name, fontes) => {
-    const { container: expected } = render(<NewsViewPhase news={mockNews} onFindEpisodes={vi.fn()} />)
-    const { container } = render(<NewsViewPhase news={{ ...mockNews, fontes }} onFindEpisodes={vi.fn()} />)
+    render(<NewsViewPhase news={{ ...mockNews, fontes }} onFindEpisodes={vi.fn()} />)
 
-    expect(container.innerHTML).toBe(expected.innerHTML)
-    expect(container.querySelectorAll('a')).toHaveLength(1)
-    expect(container.querySelector('a')).toHaveAttribute('href', 'https://techcrunch.com')
+    expect(headerText()).toBe('01/03/2026·TechCrunch')
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://techcrunch.com')
+  })
+
+  it('notícia antiga com fonte sem link mostra só o nome', () => {
+    render(<NewsViewPhase news={{ ...mockNews, fonte: { nome: 'Blog', url: '' } }} onFindEpisodes={vi.fn()} />)
+
+    expect(headerText()).toBe('01/03/2026·Blog')
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('lista mista pula a fonte em branco e mostra a que só tem nome', () => {
+    const fontes = [
+      { nome: 'TechCrunch', url: 'https://techcrunch.com/a' },
+      { nome: '', url: '' },
+      { nome: 'Wired', url: '' },
+    ]
+    render(<NewsViewPhase news={{ ...mockNews, fontes }} onFindEpisodes={vi.fn()} />)
+
+    expect(headerText()).toBe('01/03/2026·TechCrunch·Wired')
+    expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 })

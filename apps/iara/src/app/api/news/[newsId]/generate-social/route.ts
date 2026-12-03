@@ -70,7 +70,9 @@ export async function POST(
       }
       additionalContext = parsed.data?.additionalContext
     }
-    // 1. Read news document
+    // 1. Read news document. A hora é de ANTES da leitura: se o job reescrever a
+    // notícia durante a geração, o post fica mais antigo que ela e o aviso aparece.
+    const socialUpdatedAt = new Date()
     const news = await getNewsById(PODCAST_ID, newsId)
     if (!news) {
       return NextResponse.json(
@@ -127,7 +129,7 @@ export async function POST(
         callGenAI<{ social: string }>(systemPrompt, userPrompt, 30000, undefined, undefined, podcast?.llmConfig?.textModel, podcast?.llmConfig?.provider, podcast?.llmConfig?.fallbackProvider)
       )
 
-      await updateNewsFields(PODCAST_ID, newsId, { social: data.social })
+      await updateNewsFields(PODCAST_ID, newsId, { social: data.social, socialUpdatedAt })
 
       log('INFO', 'News social post generated via LLM', { newsId, hasAdditionalContext: !!additionalContext, mode: isAsync ? 'async' : 'sync' })
 

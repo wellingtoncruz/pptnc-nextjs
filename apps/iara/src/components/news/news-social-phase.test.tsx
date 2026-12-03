@@ -476,6 +476,20 @@ describe('NewsSocialPhase', () => {
       expect(screen.getByText(WARNING)).toBeInTheDocument()
     })
 
+    it('continua se refazer o post falhar', async () => {
+      const user = userEvent.setup()
+      const news = { ...baseNews, social: 'Meu post', contentUpdatedAt: AFTER }
+      mockRunAsyncJob.mockRejectedValueOnce(new Error('Erro na regeneração'))
+      render(<NewsSocialPhase news={news} onDataUpdate={onDataUpdate} />)
+
+      await user.click(screen.getByTestId('regenerate-social-button'))
+      await user.click(screen.getByTestId('confirm-regenerate-button'))
+
+      await waitFor(() => expect(screen.getByText('Erro na regeneração')).toBeInTheDocument())
+      expect(screen.getByText(WARNING)).toBeInTheDocument()
+      expect(screen.getByTestId('social-editor')).toHaveValue('Meu post')
+    })
+
     it('some depois que o post é refeito', async () => {
       const user = userEvent.setup()
       const news = { ...baseNews, social: 'Meu post', contentUpdatedAt: AFTER }

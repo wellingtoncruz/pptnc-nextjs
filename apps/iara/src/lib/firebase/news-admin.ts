@@ -339,7 +339,8 @@ export async function updateNewsRelatedVideos(
  *
  * If `selected_video` is changed to a different value, `social` is set to null (invalidation).
  * If only `social` is updated, no read is needed (direct update).
- * Gravar um post (gerado ou editado) também grava `socialUpdatedAt`.
+ * Gravar um post também grava `socialUpdatedAt`: a hora recebida (post gerado, que
+ * só cobre a notícia como estava ao ser lida) ou a hora da gravação (edição).
  *
  * @param podcastId - The podcast ID
  * @param newsId - The news document ID
@@ -348,7 +349,7 @@ export async function updateNewsRelatedVideos(
 export async function updateNewsFields(
   podcastId: string,
   newsId: string,
-  data: { selected_video?: string; social?: string | null }
+  data: { selected_video?: string; social?: string | null; socialUpdatedAt?: Date }
 ): Promise<void> {
   const db = getAdminDb()
   const docRef = db.collection('podcasts').doc(podcastId).collection('news').doc(newsId)
@@ -373,11 +374,18 @@ export async function updateNewsFields(
   }
 
   if (typeof updatePayload.social === 'string') {
-    updatePayload.socialUpdatedAt = FieldValue.serverTimestamp()
+    updatePayload.socialUpdatedAt = data.socialUpdatedAt ?? FieldValue.serverTimestamp()
   }
 
   updatePayload.updatedAt = FieldValue.serverTimestamp()
   await docRef.update(updatePayload)
+}
+
+/** Mensagens de todas as promessas que falharam. */
+function rejectedMessages(results: PromiseSettledResult<unknown>[]): string[] {
+  return results
+    .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    .map((r) => (r.reason instanceof Error ? r.reason.message : String(r.reason)))
 }
 
 /**
@@ -415,8 +423,8 @@ export async function syncNewsletterUsage(
     const results = await Promise.allSettled(
       removed.map((doc) => mark(doc.id, FieldValue.arrayRemove(videoId)))
     )
-    const failed = results.find((r) => r.status === 'rejected')
-    if (failed) throw failed.reason
+    const failures = rejectedMessages(results)
+    if (failures.length > 0) throw new Error(failures.join('; '))
   }
 
   const results = await Promise.allSettled([
@@ -424,9 +432,7 @@ export async function syncNewsletterUsage(
     unmarkRemoved(),
   ])
 
-  const errors = results
-    .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-    .map((r) => (r.reason instanceof Error ? r.reason.message : String(r.reason)))
+  const errors = rejectedMessages(results)
   if (errors.length > 0) {
     throw new Error(`Falha ao marcar notícias usadas: ${errors.join('; ')}`)
   }

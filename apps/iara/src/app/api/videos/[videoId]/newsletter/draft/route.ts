@@ -22,6 +22,7 @@ import {
 } from '@/lib/api/video-field-handler'
 import { PODCAST_ID } from '@/lib/firebase/config'
 import { createJob } from '@/lib/firebase/jobs-admin'
+import { syncNewsletterUsage } from '@/lib/firebase/news-admin'
 import { getNewsletterData, saveNewsletterData } from '@/lib/firebase/newsletter-admin'
 import { getPodcastAdmin } from '@/lib/firebase/podcasts-admin'
 import { getVideoAdmin } from '@/lib/firebase/videos-admin'
@@ -161,6 +162,18 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
           : undefined
 
         await saveNewsletterData(videoId, savePayload, clearFields)
+
+        // A seleção foi apagada: tira a marca "já usada". Falha não derruba o draft.
+        if (needsInvalidation) {
+          try {
+            await syncNewsletterUsage(PODCAST_ID, videoId, [])
+          } catch (error) {
+            log('ERROR', 'Failed to clear newsletter usage marks', {
+              videoId,
+              error: error instanceof Error ? error.message : 'Unknown error',
+            })
+          }
+        }
 
         log('INFO', 'Newsletter draft generated via LLM', { videoId, mode: isAsync ? 'async' : 'sync' })
 

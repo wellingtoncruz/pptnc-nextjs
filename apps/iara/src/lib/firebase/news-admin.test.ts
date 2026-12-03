@@ -671,6 +671,14 @@ describe('updateNewsFields — socialUpdatedAt', () => {
     mockNewsDocUpdate.mockResolvedValue(undefined)
   })
 
+  it('post gerado grava a hora recebida', async () => {
+    const socialUpdatedAt = new Date('2026-12-03T10:00:00Z')
+
+    await updateNewsFields('pptnc', 'news-1', { social: 'Post', socialUpdatedAt })
+
+    expect(mockNewsDocUpdate).toHaveBeenCalledWith({ social: 'Post', socialUpdatedAt, updatedAt: 'SERVER_TIMESTAMP' })
+  })
+
   it('não grava a data quando o post é apagado', async () => {
     await updateNewsFields('pptnc', 'news-1', { social: null })
 
@@ -730,6 +738,17 @@ describe('syncNewsletterUsage', () => {
     await expect(syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])).rejects.toThrow('sem n2')
 
     expect(updates).toEqual({ n1: added, n3: added, velha: removed })
+  })
+
+  it('falha ao desmarcar não impede as marcas, e todas as falhas são avisadas', async () => {
+    failing = ['velha', 'velha-2']
+    markedQuery.mockResolvedValue({ docs: [{ id: 'velha' }, { id: 'velha-2' }, { id: 'velha-3' }] })
+
+    await expect(syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])).rejects.toThrow(
+      'sem velha; sem velha-2'
+    )
+
+    expect(updates).toEqual({ n1: added, n2: added, n3: added, 'velha-3': removed })
   })
 
   it('marca as escolhidas mesmo se a busca das antigas falhar', async () => {

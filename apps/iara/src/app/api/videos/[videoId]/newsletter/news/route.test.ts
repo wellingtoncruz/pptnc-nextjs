@@ -28,6 +28,13 @@ vi.mock('@/lib/firebase/news-admin', () => ({
   syncNewsletterUsage: (...args: unknown[]) => mockSyncNewsletterUsage(...args),
 }))
 
+const mockCreateJob = vi.fn()
+const mockUpdateJob = vi.fn()
+vi.mock('@/lib/firebase/jobs-admin', () => ({
+  createJob: (...args: unknown[]) => mockCreateJob(...args),
+  updateJob: (...args: unknown[]) => mockUpdateJob(...args),
+}))
+
 const mockGetNewsletterData = vi.fn()
 const mockSaveNewsletterData = vi.fn()
 vi.mock('@/lib/firebase/newsletter-admin', () => ({
@@ -679,6 +686,32 @@ describe('marca "já usada" na newsletter', () => {
       ['news-4', true],
       ['news-5', true],
     ])
+  })
+
+  it('POST mode=async: a marca vai no resultado do job', async () => {
+    mockCreateJob.mockResolvedValue('job-1')
+    mockUpdateJob.mockResolvedValue(undefined)
+    mockListNewsByDate.mockResolvedValue(
+      createNewsList(2).map((news, i) => ({ ...news, usedInNewsletters: i === 0 ? ['video-2'] : undefined }))
+    )
+
+    const request = new Request('http://localhost?mode=async', { method: 'POST' })
+    const response = await POST(request, createContext('video-1'))
+
+    expect(response.status).toBe(202)
+    await vi.waitFor(() =>
+      expect(mockUpdateJob).toHaveBeenCalledWith('pptnc', 'job-1', {
+        status: 'complete',
+        result: {
+          items: [
+            expect.objectContaining({ id: 'news-1', alreadyUsed: true }),
+            expect.objectContaining({ id: 'news-2', alreadyUsed: false }),
+          ],
+          totalFound: 2,
+          llmFiltered: false,
+        },
+      })
+    )
   })
 
   it('POST: a marca continua depois do filtro do LLM', async () => {

@@ -92,7 +92,28 @@ describe('POST /api/news/[newsId]/generate-social', () => {
   it('persists social text in news document', async () => {
     await POST(createRequest(), { params: Promise.resolve({ newsId: 'news-1' }) })
 
-    expect(mockUpdateNewsFields).toHaveBeenCalledWith('pptnc', 'news-1', { social: 'Post gerado pela IA' })
+    expect(mockUpdateNewsFields).toHaveBeenCalledWith('pptnc', 'news-1', { social: 'Post gerado pela IA', socialUpdatedAt: expect.any(Date) })
+  })
+
+  it('grava a hora de antes da leitura da notícia, não a do salvamento', async () => {
+    const start = new Date('2026-12-03T10:00:00Z')
+    vi.useFakeTimers({ toFake: ['Date'], now: start })
+    try {
+      mockGetNewsById.mockImplementation(async () => {
+        vi.setSystemTime(new Date('2026-12-03T10:00:05Z'))
+        return mockNews
+      })
+      mockCallGenAI.mockImplementation(async () => {
+        vi.setSystemTime(new Date('2026-12-03T10:00:30Z'))
+        return { data: { social: 'Post' }, usage: {} }
+      })
+
+      await POST(createRequest(), { params: Promise.resolve({ newsId: 'news-1' }) })
+
+      expect(mockUpdateNewsFields).toHaveBeenCalledWith('pptnc', 'news-1', { social: 'Post', socialUpdatedAt: start })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('returns 401 when not authenticated', async () => {
