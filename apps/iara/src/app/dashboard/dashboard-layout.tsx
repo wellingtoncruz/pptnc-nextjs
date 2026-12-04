@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { Sidebar } from '@/components/layout/sidebar'
+import { JobStatusCard } from '@/components/dashboard/job-status-card'
 import { ScopeSelector } from '@/components/dashboard/scope-selector'
+import type { InboxStatus } from '@/lib/firebase/ingestion-status-admin'
 import { WeeklyChart, type ChartWeek } from '@/components/dashboard/weekly-chart'
 import { filterWeeksByScope, withNetChange, type WeekScope } from '@/lib/analytics/weekly'
 import type { LLMProviderId } from '@/lib/llm/models'
@@ -26,6 +28,8 @@ interface DashboardLayoutProps {
   /** Nome configurado do tenant; `null` quando não há podcast semeado. */
   podcastName?: string | null
   data: DashboardData
+  /** Última rodada do job de notícias; `null` quando o podcast não tem o job. */
+  inbox?: InboxStatus | null
 }
 
 /**
@@ -40,7 +44,7 @@ interface DashboardLayoutProps {
  * montasse a Sidebar com outra fonte, os itens de menu divergiriam entre as
  * abas conforme o que estivesse desabilitado.
  */
-export function DashboardLayout({ userName, podcastName, data }: DashboardLayoutProps) {
+export function DashboardLayout({ userName, podcastName, data, inbox }: DashboardLayoutProps) {
   // Um escopo POR LINHA do 2×2 (D4): o seletor da linha controla os dois
   // gráficos dela. Trocar o escopo é filtro de apresentação — não refaz busca.
   const [spotifyScope, setSpotifyScope] = useState<WeekScope>('last-12-weeks')
@@ -116,6 +120,8 @@ export function DashboardLayout({ userName, podcastName, data }: DashboardLayout
             A evolução do {podcastName ?? 'podcast'}, semana a semana — de quarta a terça.
           </p>
         </header>
+
+        {inbox && <JobStatusCard inbox={inbox} />}
 
         {data.unavailable ? (
           <div

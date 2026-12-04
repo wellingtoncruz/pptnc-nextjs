@@ -69,6 +69,16 @@ describe('DashboardLayout', () => {
     expect(screen.getByText('Bem-vindo, Wellington')).toBeInTheDocument()
   })
 
+  it('mostra o quadro do job de notícias quando o podcast tem o job', () => {
+    const inbox = { lastRunAt: new Date().toISOString(), lastRunOk: true }
+    const { unmount } = render(<DashboardLayout data={data} inbox={inbox} />)
+    expect(screen.getByTestId('job-status-card')).toBeInTheDocument()
+    unmount()
+
+    render(<DashboardLayout data={data} inbox={null} />)
+    expect(screen.queryByTestId('job-status-card')).not.toBeInTheDocument()
+  })
+
   it('sem nome, ainda dá boas-vindas (não renderiza "undefined")', () => {
     render(<DashboardLayout data={data} />)
     expect(screen.getByText('Bem-vindo')).toBeInTheDocument()
