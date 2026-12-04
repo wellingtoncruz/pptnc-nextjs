@@ -1,11 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Calendar, CheckCircle2, Clock, Linkedin, Loader2, XCircle } from 'lucide-react'
+import { AlertTriangle, Calendar, CheckCircle2, Clock, Linkedin, Loader2, XCircle } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { isPostOutdated } from '@/lib/news/news-dates'
 import { cn } from '@/lib/utils'
 import type { News } from '@/types/news'
 
@@ -202,6 +203,19 @@ export function NewsPublishPhase({ news }: NewsPublishPhaseProps) {
 
   return (
     <div className="h-full overflow-y-auto custom-scrollbar p-5 space-y-6" data-testid="news-publish-phase">
+      {/* A notícia mudou depois do post — o post não é alterado */}
+      {isPostOutdated(news) && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2"
+          data-testid="publish-outdated-warning"
+        >
+          <AlertTriangle className="size-4 text-amber-500 shrink-0" />
+          <p className="text-xs text-amber-500">
+            Esta notícia foi atualizada depois deste post. Revise o texto antes de publicar.
+          </p>
+        </div>
+      )}
       {/* LinkedIn Card */}
       <div className={cn(
         'rounded-lg border p-5 space-y-4',

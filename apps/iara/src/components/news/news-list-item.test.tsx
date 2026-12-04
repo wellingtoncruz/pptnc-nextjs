@@ -35,6 +35,16 @@ describe('NewsListItem', () => {
     expect(screen.getByText(/09\/02\/2026/)).toBeInTheDocument()
   })
 
+  it('mostra todas as fontes da notícia', () => {
+    const news = {
+      ...mockNews,
+      fontes: [mockNews.fonte, { nome: 'TLDR', url: 'https://tldr.tech/a' }],
+    }
+    render(<NewsListItem news={news} isSelected={false} onSelect={vi.fn()} />)
+
+    expect(screen.getByText('Developer Way · TLDR')).toBeInTheDocument()
+  })
+
   it('calls onSelect when clicked', () => {
     const onSelect = vi.fn()
     render(<NewsListItem news={mockNews} isSelected={false} onSelect={onSelect} />)

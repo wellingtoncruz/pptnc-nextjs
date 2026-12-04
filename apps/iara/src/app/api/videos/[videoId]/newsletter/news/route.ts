@@ -30,6 +30,7 @@ import { llmQueue } from '@/lib/llm/queue'
 import { log } from '@/lib/logger'
 import { InvalidNewsletterTransitionError, transition } from '@/lib/newsletter'
 import { NewsletterNewsItemSchema, NewsletterNewsLLMResponseSchema } from '@/lib/schemas'
+import { getNewsSourceNames } from '@/lib/news/news-sources'
 import type { News } from '@/types/news'
 import type { NewsletterNewsCandidate } from '@/types/newsletter'
 import type { Podcast } from '@/types/podcast'
@@ -47,6 +48,7 @@ function mapNewsToNewsletterItem(news: News) {
     title: news.titulo,
     description: news.descricao,
     source: news.fonte.nome,
+    sources: getNewsSourceNames(news),
     url: news.fonte.url,
     publishedAt: news.data,
   }

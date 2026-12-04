@@ -21,6 +21,8 @@ export const NewsletterNewsItemSchema = z.object({
   title: z.string(),
   description: z.string().optional(),
   source: z.string().optional(),
+  /** Todas as fontes, só para mostrar. O prompt da newsletter usa `source`. */
+  sources: z.array(z.string()).optional(),
   url: z.string().optional(),
   publishedAt: z.string().optional(),
 })

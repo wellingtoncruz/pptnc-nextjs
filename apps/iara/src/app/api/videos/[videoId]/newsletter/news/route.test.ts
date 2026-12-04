@@ -670,6 +670,20 @@ describe('marca "já usada" na newsletter', () => {
 
   const selection = ['n1', 'n2', 'n3'].map((id) => ({ id, title: id }))
 
+  it('POST: candidata leva todas as fontes; o prompt continua com a primeira', async () => {
+    const [first, ...rest] = createNewsList(3)
+    mockListNewsByDate.mockResolvedValue([
+      { ...first, fontes: [first.fonte, { nome: 'TLDR', url: 'https://tldr.tech/a' }] },
+      ...rest,
+    ])
+
+    const response = await POST(createPostRequest(), createContext('video-1'))
+    const { data } = await response.json()
+
+    expect(data.items[0]).toEqual(expect.objectContaining({ source: 'Fonte 1', sources: ['Fonte 1', 'TLDR'] }))
+    expect(data.items[1].sources).toEqual(['Fonte 2'])
+  })
+
   it('POST: marca só o que foi usado em outra edição, sem mudar ordem nem quantidade', async () => {
     const usage = [undefined, [], ['video-1'], ['video-2'], ['video-1', 'video-2']]
     mockListNewsByDate.mockResolvedValue(

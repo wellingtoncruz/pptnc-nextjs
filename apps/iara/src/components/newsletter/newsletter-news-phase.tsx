@@ -10,6 +10,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import type { NewsletterStatus } from '@/lib/newsletter/types'
 import type { NewsletterNewsItem } from '@/types/newsletter'
 
+/** Todas as fontes; seleção salva antes delas mostra só a primeira. */
+function sourceLabel(item: NewsletterNewsItem): string {
+  return item.sources?.length ? item.sources.join(' · ') : (item.source ?? '')
+}
+
 interface NewsletterNewsPhaseProps {
   videoId: string
   newsletterStatus: NewsletterStatus | null
@@ -156,7 +161,7 @@ export function NewsletterNewsPhase({ videoId, newsletterStatus: externalStatus,
                   <p className="text-xs text-muted-foreground line-clamp-2">{item.description}</p>
                 )}
                 <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
-                  {item.source && <span>{item.source}</span>}
+                  {sourceLabel(item) && <span>{sourceLabel(item)}</span>}
                   {item.publishedAt && <span>{item.publishedAt}</span>}
                 </div>
               </div>
@@ -244,7 +249,7 @@ export function NewsletterNewsPhase({ videoId, newsletterStatus: externalStatus,
                     <p className="text-xs text-muted-foreground line-clamp-2">{item.description}</p>
                   )}
                   <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
-                    {item.source && <span>{item.source}</span>}
+                    {sourceLabel(item) && <span>{sourceLabel(item)}</span>}
                     {item.publishedAt && <span>{item.publishedAt}</span>}
                   </div>
                 </div>

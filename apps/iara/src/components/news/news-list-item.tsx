@@ -1,5 +1,6 @@
 'use client'
 
+import { getNewsSourceNames } from '@/lib/news/news-sources'
 import { cn } from '@/lib/utils'
 import type { News } from '@/types/news'
 
@@ -14,6 +15,7 @@ export function NewsListItem({ news, isSelected, onSelect }: NewsListItemProps) 
   const displayDate = news.importedAt
     ? new Date(news.importedAt as unknown as string).toLocaleDateString('pt-BR')
     : ''
+  const sourceNames = getNewsSourceNames(news).join(' · ')
 
   return (
     <div
@@ -26,8 +28,13 @@ export function NewsListItem({ news, isSelected, onSelect }: NewsListItemProps) 
     >
       <div className="flex items-center gap-3">
         <span className="font-semibold text-sm truncate flex-1">{news.titulo}</span>
-        {news.fonte.nome && (
-          <span className="text-xs text-muted-foreground shrink-0">{news.fonte.nome}</span>
+        {sourceNames && (
+          <span
+            className="text-xs text-muted-foreground shrink-0 max-w-[50%] truncate"
+            title={sourceNames}
+          >
+            {sourceNames}
+          </span>
         )}
         {displayDate && (
           <span className="text-xs text-muted-foreground shrink-0">{displayDate}</span>

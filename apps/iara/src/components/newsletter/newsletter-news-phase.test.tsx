@@ -519,6 +519,25 @@ describe('NewsletterNewsPhase', () => {
     expect(checkbox).toBeChecked()
   })
 
+  it('mostra todas as fontes nas candidatas e nas selecionadas', () => {
+    const withSources = { ...candidateItems[0], sources: ['Fonte A', 'TLDR'] }
+    mockUseNewsletterNews.mockReturnValue(createDefaultHookReturn({
+      newsletterStatus: 'draft',
+      candidates: [withSources, ...candidateItems.slice(1)],
+    }))
+    const { unmount } = render(<NewsletterNewsPhase videoId="video-1" newsletterStatus="draft" />)
+    expect(screen.getByText('Fonte A · TLDR')).toBeInTheDocument()
+    unmount()
+
+    mockUseNewsletterNews.mockReturnValue(createDefaultHookReturn({
+      newsletterStatus: 'news_selected',
+      confirmedNews: [withSources, ...candidateItems.slice(1, 3)],
+    }))
+    render(<NewsletterNewsPhase videoId="video-1" newsletterStatus="news_selected" />)
+    expect(screen.getByText('Fonte A · TLDR')).toBeInTheDocument()
+    expect(screen.getByText('Fonte B')).toBeInTheDocument()
+  })
+
   it('não mostra a marca quando nenhuma foi usada', () => {
     mockUseNewsletterNews.mockReturnValue(createDefaultHookReturn({
       newsletterStatus: 'draft',

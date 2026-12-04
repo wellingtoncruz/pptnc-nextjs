@@ -4,6 +4,7 @@ import { Fragment } from 'react'
 import { ExternalLink, Search } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { getNewsSources } from '@/lib/news/news-sources'
 import { cn } from '@/lib/utils'
 import type { News } from '@/types/news'
 
@@ -12,17 +13,11 @@ interface NewsViewPhaseProps {
   onFindEpisodes: () => void
 }
 
-/** Todas as fontes; notícia antiga, sem `fontes`, usa a `fonte` única. */
-function getSources(news: News) {
-  const sources = (news.fontes ?? []).filter((s) => s.nome || s.url)
-  return sources.length > 0 ? sources : [news.fonte]
-}
-
 export function NewsViewPhase({ news, onFindEpisodes }: NewsViewPhaseProps) {
   const displayDate = news.data
     ? new Date(news.data + 'T00:00:00').toLocaleDateString('pt-BR')
     : ''
-  const sources = getSources(news)
+  const sources = getNewsSources(news)
 
   return (
     <div className="flex h-full flex-col" data-testid="news-view-phase">
