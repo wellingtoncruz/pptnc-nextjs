@@ -504,21 +504,6 @@ describe('NewsletterNewsPhase', () => {
     })
   })
 
-  it('mostra "já usada" só na candidata marcada, que continua selecionável', async () => {
-    const user = userEvent.setup()
-    mockUseNewsletterNews.mockReturnValue(createDefaultHookReturn({
-      newsletterStatus: 'draft',
-      candidates: candidateItems.map((item, i) => ({ ...item, alreadyUsed: i === 1 })),
-    }))
-
-    render(<NewsletterNewsPhase videoId="video-1" newsletterStatus="draft" />)
-
-    expect(screen.getAllByText('já usada')).toHaveLength(1)
-    const checkbox = screen.getByLabelText('Selecionar Notícia 2')
-    await user.click(checkbox)
-    expect(checkbox).toBeChecked()
-  })
-
   it('mostra todas as fontes nas candidatas e nas selecionadas', () => {
     const withSources = { ...candidateItems[0], sources: ['Fonte A', 'TLDR'] }
     mockUseNewsletterNews.mockReturnValue(createDefaultHookReturn({
@@ -536,16 +521,5 @@ describe('NewsletterNewsPhase', () => {
     render(<NewsletterNewsPhase videoId="video-1" newsletterStatus="news_selected" />)
     expect(screen.getByText('Fonte A · TLDR')).toBeInTheDocument()
     expect(screen.getByText('Fonte B')).toBeInTheDocument()
-  })
-
-  it('não mostra a marca quando nenhuma foi usada', () => {
-    mockUseNewsletterNews.mockReturnValue(createDefaultHookReturn({
-      newsletterStatus: 'draft',
-      candidates: candidateItems,
-    }))
-
-    render(<NewsletterNewsPhase videoId="video-1" newsletterStatus="draft" />)
-
-    expect(screen.queryByText('já usada')).not.toBeInTheDocument()
   })
 })

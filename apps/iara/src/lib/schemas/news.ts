@@ -46,8 +46,6 @@ export const NewsSchema = z.object({
   contentUpdatedAt: TimestampSchema.optional().catch(undefined),
   /** Quando o post foi gerado ou editado pela última vez. */
   socialUpdatedAt: TimestampSchema.optional().catch(undefined),
-  /** IDs dos episódios cujas newsletters usam esta notícia. */
-  usedInNewsletters: z.array(z.string()).optional().catch(undefined),
 })
 
 // ============================================================================

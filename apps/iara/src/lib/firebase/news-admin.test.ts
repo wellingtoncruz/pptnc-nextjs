@@ -47,7 +47,7 @@ vi.mock('@/lib/logger', () => ({
   log: vi.fn(),
 }))
 
-import { listNews, listNewsByDate, searchNews, getNewsEmbedding, updateNewsEmbedding, updateNewsRelatedVideos, getNewsById, updateNewsFields, updateNewsImageFields, syncNewsletterUsage } from './news-admin'
+import { listNews, listNewsByDate, searchNews, getNewsEmbedding, updateNewsEmbedding, updateNewsRelatedVideos, getNewsById, updateNewsFields, updateNewsImageFields } from './news-admin'
 
 function createTimestamp(date: Date) {
   return {
@@ -683,79 +683,5 @@ describe('updateNewsFields — socialUpdatedAt', () => {
     await updateNewsFields('pptnc', 'news-1', { social: null })
 
     expect(mockNewsDocUpdate).toHaveBeenCalledWith({ social: null, updatedAt: 'SERVER_TIMESTAMP' })
-  })
-})
-
-describe('syncNewsletterUsage', () => {
-  const markedQuery = vi.fn()
-  let updates: Record<string, unknown>
-  let failing: string[]
-
-  beforeEach(() => {
-    vi.clearAllMocks()
-    updates = {}
-    failing = []
-    mockNewsDoc.mockImplementation((newsId: string) => ({
-      update: async (data: unknown) => {
-        if (failing.includes(newsId)) throw new Error(`sem ${newsId}`)
-        updates[newsId] = data
-      },
-    }))
-    mockWhere.mockReturnValue({ get: markedQuery })
-    markedQuery.mockResolvedValue({ docs: [] })
-  })
-
-  const added = { usedInNewsletters: 'UNION:video-1', updatedAt: 'SERVER_TIMESTAMP' }
-  const removed = { usedInNewsletters: 'REMOVE:video-1', updatedAt: 'SERVER_TIMESTAMP' }
-
-  it('marca cada notícia escolhida, sem tocar em outro campo', async () => {
-    await syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])
-
-    expect(updates).toEqual({ n1: added, n2: added, n3: added })
-  })
-
-  it('tira a marca só das que saíram', async () => {
-    markedQuery.mockResolvedValue({ docs: [{ id: 'n1' }, { id: 'velha' }] })
-
-    await syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])
-
-    expect(mockWhere).toHaveBeenCalledWith('usedInNewsletters', 'array-contains', 'video-1')
-    expect(updates).toEqual({ n1: added, n2: added, n3: added, velha: removed })
-  })
-
-  it('tira todas as marcas quando a fase é pulada', async () => {
-    markedQuery.mockResolvedValue({ docs: [{ id: 'n1' }, { id: 'n2' }] })
-
-    await syncNewsletterUsage('pptnc', 'video-1', [])
-
-    expect(updates).toEqual({ n1: removed, n2: removed })
-  })
-
-  it('uma falha não impede as outras e é avisada no fim', async () => {
-    failing = ['n2']
-    markedQuery.mockResolvedValue({ docs: [{ id: 'velha' }] })
-
-    await expect(syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])).rejects.toThrow('sem n2')
-
-    expect(updates).toEqual({ n1: added, n3: added, velha: removed })
-  })
-
-  it('falha ao desmarcar não impede as marcas, e todas as falhas são avisadas', async () => {
-    failing = ['velha', 'velha-2']
-    markedQuery.mockResolvedValue({ docs: [{ id: 'velha' }, { id: 'velha-2' }, { id: 'velha-3' }] })
-
-    await expect(syncNewsletterUsage('pptnc', 'video-1', ['n1', 'n2', 'n3'])).rejects.toThrow(
-      'sem velha; sem velha-2'
-    )
-
-    expect(updates).toEqual({ n1: added, n2: added, n3: added, 'velha-3': removed })
-  })
-
-  it('marca as escolhidas mesmo se a busca das antigas falhar', async () => {
-    markedQuery.mockRejectedValue(new Error('busca falhou'))
-
-    await expect(syncNewsletterUsage('pptnc', 'video-1', ['n1'])).rejects.toThrow('busca falhou')
-
-    expect(updates).toEqual({ n1: added })
   })
 })

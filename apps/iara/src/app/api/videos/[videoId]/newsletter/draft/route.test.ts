@@ -21,11 +21,6 @@ vi.mock('@/lib/firebase/config', () => ({
   PODCAST_ID: 'pptnc',
 }))
 
-const mockSyncNewsletterUsage = vi.fn()
-vi.mock('@/lib/firebase/news-admin', () => ({
-  syncNewsletterUsage: (...args: unknown[]) => mockSyncNewsletterUsage(...args),
-}))
-
 const mockGetNewsletterData = vi.fn()
 const mockSaveNewsletterData = vi.fn()
 vi.mock('@/lib/firebase/newsletter-admin', () => ({
@@ -122,7 +117,6 @@ describe('POST /api/videos/[videoId]/newsletter/draft', () => {
     mockCreateTranscriptionFile.mockResolvedValue('/tmp/iara-transcription-newsletter-123.txt')
     mockCleanupTranscriptionFile.mockResolvedValue(undefined)
     mockGetNewsletterData.mockResolvedValue(null)
-    mockSyncNewsletterUsage.mockResolvedValue(undefined)
   })
 
   it('returns 401 when not authenticated', async () => {
@@ -495,56 +489,5 @@ describe('POST /api/videos/[videoId]/newsletter/draft', () => {
       undefined,
       undefined
     )
-  })
-
-  describe('marca "já usada" ao refazer o draft', () => {
-    beforeEach(() => {
-      mockAuthFn.mockResolvedValue(validSession)
-      mockGetVideoAdmin.mockResolvedValue(validEpisode)
-      mockGetPodcastAdmin.mockResolvedValue(validPodcast)
-      mockCallGenAI.mockResolvedValue(validLLMResponse)
-      mockSaveNewsletterData.mockReset().mockResolvedValue(undefined)
-      mockGetNewsletterData.mockResolvedValue({ status: 'news_selected', draft: 'Antigo' })
-    })
-
-    it('tira as marcas do vídeo depois de salvar', async () => {
-      const response = await POST(createRequest(), createContext('video-1'))
-
-      expect(response.status).toBe(200)
-      expect(mockSyncNewsletterUsage).toHaveBeenCalledWith('pptnc', 'video-1', [])
-      expect(mockSaveNewsletterData.mock.invocationCallOrder[0]).toBeLessThan(
-        mockSyncNewsletterUsage.mock.invocationCallOrder[0]
-      )
-    })
-
-    it('falha ao tirar a marca vai para o log e mantém o draft', async () => {
-      const { log } = await import('@/lib/logger')
-      mockSyncNewsletterUsage.mockRejectedValue(new Error('sem rede'))
-
-      const response = await POST(createRequest(), createContext('video-1'))
-
-      expect(response.status).toBe(200)
-      expect(log).toHaveBeenCalledWith(
-        'ERROR',
-        'Failed to clear newsletter usage marks',
-        expect.objectContaining({ videoId: 'video-1', error: 'sem rede' })
-      )
-    })
-
-    it.each([null, { status: 'idle' }, { status: 'draft' }])('não mexe nas marcas quando não há seleção a apagar (%j)', async (existing) => {
-      mockGetNewsletterData.mockResolvedValue(existing)
-
-      await POST(createRequest(), createContext('video-1'))
-
-      expect(mockSyncNewsletterUsage).not.toHaveBeenCalled()
-    })
-
-    it('não mexe nas marcas se o draft não foi salvo', async () => {
-      mockSaveNewsletterData.mockRejectedValue(new Error('falhou'))
-
-      await POST(createRequest(), createContext('video-1'))
-
-      expect(mockSyncNewsletterUsage).not.toHaveBeenCalled()
-    })
   })
 })

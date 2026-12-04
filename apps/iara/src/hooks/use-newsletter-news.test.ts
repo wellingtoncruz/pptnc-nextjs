@@ -127,23 +127,6 @@ describe('useNewsletterNews', () => {
     )
   })
 
-  it('mantém a marca alreadyUsed nas candidatas', async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve({ data: draftNewsletter }),
-    })
-    const { result } = renderHook(() => useNewsletterNews('video-1'))
-    await waitFor(() => expect(result.current.isLoading).toBe(false))
-
-    const items = candidatesResponse.items.map((item, i) => ({ ...item, alreadyUsed: i === 1 }))
-    mockRunAsyncJob.mockResolvedValueOnce({ ...candidatesResponse, items })
-    await act(async () => {
-      await result.current.fetchNews()
-    })
-
-    expect(result.current.candidates?.map((c) => c.alreadyUsed)).toEqual([false, true, false])
-  })
-
   it('retorna candidatas vazias quando nenhuma notícia encontrada', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,

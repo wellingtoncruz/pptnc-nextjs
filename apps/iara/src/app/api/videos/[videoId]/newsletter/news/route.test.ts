@@ -22,10 +22,8 @@ vi.mock('@/lib/firebase/config', () => ({
 }))
 
 const mockListNewsByDate = vi.fn()
-const mockSyncNewsletterUsage = vi.fn()
 vi.mock('@/lib/firebase/news-admin', () => ({
   listNewsByDate: (...args: unknown[]) => mockListNewsByDate(...args),
-  syncNewsletterUsage: (...args: unknown[]) => mockSyncNewsletterUsage(...args),
 }))
 
 const mockCreateJob = vi.fn()
@@ -657,18 +655,14 @@ describe('PATCH /api/videos/[videoId]/newsletter/news', () => {
   })
 })
 
-describe('marca "já usada" na newsletter', () => {
+describe('fontes das candidatas', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockAuthFn.mockResolvedValue(validSession)
     mockGetVideoAdmin.mockResolvedValue(validEpisode)
     mockEnqueue.mockImplementation((fn: () => Promise<unknown>) => fn())
     mockGetNewsletterData.mockResolvedValue({ status: 'draft', draft: 'Some draft' })
-    mockSaveNewsletterData.mockResolvedValue(undefined)
-    mockSyncNewsletterUsage.mockResolvedValue(undefined)
   })
-
-  const selection = ['n1', 'n2', 'n3'].map((id) => ({ id, title: id }))
 
   it('POST: candidata leva todas as fontes; o prompt continua com a primeira', async () => {
     const [first, ...rest] = createNewsList(3)
@@ -682,116 +676,5 @@ describe('marca "já usada" na newsletter', () => {
 
     expect(data.items[0]).toEqual(expect.objectContaining({ source: 'Fonte 1', sources: ['Fonte 1', 'TLDR'] }))
     expect(data.items[1].sources).toEqual(['Fonte 2'])
-  })
-
-  it('POST: marca só o que foi usado em outra edição, sem mudar ordem nem quantidade', async () => {
-    const usage = [undefined, [], ['video-1'], ['video-2'], ['video-1', 'video-2']]
-    mockListNewsByDate.mockResolvedValue(
-      createNewsList(5).map((news, i) => ({ ...news, usedInNewsletters: usage[i] }))
-    )
-
-    const response = await POST(createPostRequest(), createContext('video-1'))
-    const { data } = await response.json()
-
-    expect(data.items.map((i: { id: string; alreadyUsed: boolean }) => [i.id, i.alreadyUsed])).toEqual([
-      ['news-1', false],
-      ['news-2', false],
-      ['news-3', false],
-      ['news-4', true],
-      ['news-5', true],
-    ])
-  })
-
-  it('POST mode=async: a marca vai no resultado do job', async () => {
-    mockCreateJob.mockResolvedValue('job-1')
-    mockUpdateJob.mockResolvedValue(undefined)
-    mockListNewsByDate.mockResolvedValue(
-      createNewsList(2).map((news, i) => ({ ...news, usedInNewsletters: i === 0 ? ['video-2'] : undefined }))
-    )
-
-    const request = new Request('http://localhost?mode=async', { method: 'POST' })
-    const response = await POST(request, createContext('video-1'))
-
-    expect(response.status).toBe(202)
-    await vi.waitFor(() =>
-      expect(mockUpdateJob).toHaveBeenCalledWith('pptnc', 'job-1', {
-        status: 'complete',
-        result: {
-          items: [
-            expect.objectContaining({ id: 'news-1', alreadyUsed: true }),
-            expect.objectContaining({ id: 'news-2', alreadyUsed: false }),
-          ],
-          totalFound: 2,
-          llmFiltered: false,
-        },
-      })
-    )
-  })
-
-  it('POST: a marca continua depois do filtro do LLM', async () => {
-    mockGetPodcastAdmin.mockResolvedValue(validPodcast)
-    mockListNewsByDate.mockResolvedValue(
-      createNewsList(12).map((news) => ({ ...news, usedInNewsletters: ['video-2'] }))
-    )
-    mockCallGenAI.mockResolvedValue({ data: { selectedIds: ['news-3', 'news-1'] } })
-
-    const response = await POST(createPostRequest(), createContext('video-1'))
-    const { data } = await response.json()
-
-    expect(data.items.map((i: { id: string; alreadyUsed: boolean }) => [i.id, i.alreadyUsed])).toEqual([
-      ['news-3', true],
-      ['news-1', true],
-    ])
-  })
-
-  it('PATCH: grava a marca nas escolhidas depois de salvar a seleção', async () => {
-    const response = await PATCH(createPatchRequest({ news: selection }), createContext('video-1'))
-
-    expect(response.status).toBe(200)
-    expect(mockSyncNewsletterUsage).toHaveBeenCalledWith('pptnc', 'video-1', ['n1', 'n2', 'n3'])
-    expect(mockSaveNewsletterData.mock.invocationCallOrder[0]).toBeLessThan(
-      mockSyncNewsletterUsage.mock.invocationCallOrder[0]
-    )
-  })
-
-  it('PATCH: não salva `alreadyUsed` na newsletter', async () => {
-    await PATCH(
-      createPatchRequest({ news: selection.map((item) => ({ ...item, alreadyUsed: true })) }),
-      createContext('video-1')
-    )
-
-    expect(mockSaveNewsletterData.mock.calls[0][1].news).toEqual(selection)
-  })
-
-  it('PATCH: pular a fase pede a retirada de todas as marcas', async () => {
-    await PATCH(createPatchRequest({ skipNews: true }), createContext('video-1'))
-
-    expect(mockSyncNewsletterUsage).toHaveBeenCalledWith('pptnc', 'video-1', [])
-  })
-
-  it.each([
-    ['seleção', { news: selection }],
-    ['pulo', { skipNews: true }],
-  ])('PATCH: falha na marca vai para o log e mantém o resultado (%s)', async (_name, body) => {
-    mockSyncNewsletterUsage.mockRejectedValue(new Error('sem rede'))
-
-    const response = await PATCH(createPatchRequest(body), createContext('video-1'))
-
-    expect(response.status).toBe(200)
-    expect(mockSaveNewsletterData).toHaveBeenCalledOnce()
-    expect(log).toHaveBeenCalledWith(
-      'ERROR',
-      'Failed to sync newsletter usage marks',
-      expect.objectContaining({ videoId: 'video-1', error: 'sem rede' })
-    )
-  })
-
-  it('PATCH: se a seleção não foi salva, nada é marcado', async () => {
-    mockSaveNewsletterData.mockRejectedValue(new Error('falhou'))
-
-    const response = await PATCH(createPatchRequest({ news: selection }), createContext('video-1'))
-
-    expect(response.status).toBe(500)
-    expect(mockSyncNewsletterUsage).not.toHaveBeenCalled()
   })
 })

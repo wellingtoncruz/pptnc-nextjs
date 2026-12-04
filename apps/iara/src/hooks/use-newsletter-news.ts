@@ -5,11 +5,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { runAsyncJob } from '@/lib/jobs/run-async-job'
 import { log } from '@/lib/logger'
 import type { NewsletterStatus } from '@/lib/newsletter/types'
-import type { NewsletterNewsCandidate, NewsletterNewsItem } from '@/types/newsletter'
+import type { NewsletterNewsItem } from '@/types/newsletter'
 
 interface UseNewsletterNewsResult {
   /** News candidates returned by POST (for selection). */
-  candidates: NewsletterNewsCandidate[] | null
+  candidates: NewsletterNewsItem[] | null
   /** Already confirmed news (from existing newsletter data). */
   confirmedNews: NewsletterNewsItem[] | null
   /** Producer chose to publish this edition without a news section. */
@@ -35,7 +35,7 @@ interface UseNewsletterNewsResult {
 }
 
 export function useNewsletterNews(videoId: string | null): UseNewsletterNewsResult {
-  const [candidates, setCandidates] = useState<NewsletterNewsCandidate[] | null>(null)
+  const [candidates, setCandidates] = useState<NewsletterNewsItem[] | null>(null)
   const [confirmedNews, setConfirmedNews] = useState<NewsletterNewsItem[] | null>(null)
   const [newsSkipped, setNewsSkipped] = useState(false)
   const [newsletterStatus, setNewsletterStatus] = useState<NewsletterStatus | null>(null)
@@ -125,7 +125,7 @@ export function useNewsletterNews(videoId: string | null): UseNewsletterNewsResu
 
     try {
       // Async job (Epic 27) — escapa do edge timeout (~60s) do Cloud Run.
-      const data = await runAsyncJob<{ items: NewsletterNewsCandidate[]; totalFound: number; llmFiltered: boolean }>({
+      const data = await runAsyncJob<{ items: NewsletterNewsItem[]; totalFound: number; llmFiltered: boolean }>({
         url: `/api/videos/${videoId}/newsletter/news`,
         signal: controller.signal,
       })

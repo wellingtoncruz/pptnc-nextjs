@@ -149,7 +149,6 @@ describe('NewsSchema — campos da ingestão', () => {
     expect(news.fontes).toBeUndefined()
     expect(news.contentUpdatedAt).toBeUndefined()
     expect(news.socialUpdatedAt).toBeUndefined()
-    expect(news.usedInNewsletters).toBeUndefined()
   })
 
   it('lê os campos novos', () => {
@@ -157,7 +156,6 @@ describe('NewsSchema — campos da ingestão', () => {
       fontes: [{ nome: 'A', url: 'https://a.com' }, { nome: 'B', url: 'https://b.com' }],
       contentUpdatedAt: timestamp,
       socialUpdatedAt: timestamp,
-      usedInNewsletters: ['video-1'],
     }
 
     expect(NewsSchema.parse({ ...oldNews, ...fields })).toMatchObject(fields)
@@ -169,7 +167,6 @@ describe('NewsSchema — campos da ingestão', () => {
       fontes: null,
       contentUpdatedAt: null,
       socialUpdatedAt: 'ontem',
-      usedInNewsletters: 'video-1',
     })
 
     expect(result.success).toBe(true)
