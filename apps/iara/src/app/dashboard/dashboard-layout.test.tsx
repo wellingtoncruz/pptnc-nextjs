@@ -69,13 +69,15 @@ describe('DashboardLayout', () => {
     expect(screen.getByText('Bem-vindo, Wellington')).toBeInTheDocument()
   })
 
-  it('mostra o quadro do job de notícias quando o podcast tem o job', () => {
-    const inbox = { lastRunAt: new Date().toISOString(), lastRunOk: true }
-    const { unmount } = render(<DashboardLayout data={data} inbox={inbox} />)
-    expect(screen.getByTestId('job-status-card')).toBeInTheDocument()
-    unmount()
+  it('mostra o quadro das coletas quando há algum job', () => {
+    const run = { lastRunAt: new Date().toISOString(), lastRunOk: true }
+    for (const props of [{ inbox: run }, { mediakitRun: run }]) {
+      const { unmount } = render(<DashboardLayout data={data} {...props} />)
+      expect(screen.getByTestId('job-status-card')).toBeInTheDocument()
+      unmount()
+    }
 
-    render(<DashboardLayout data={data} inbox={null} />)
+    render(<DashboardLayout data={data} inbox={null} mediakitRun={null} />)
     expect(screen.queryByTestId('job-status-card')).not.toBeInTheDocument()
   })
 

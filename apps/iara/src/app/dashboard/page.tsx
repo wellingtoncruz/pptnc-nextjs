@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
 
 import { auth } from '@/lib/auth'
-import { readInboxStatus } from '@/lib/firebase/ingestion-status-admin'
+import { readInboxStatus, readMediakitRunStatus } from '@/lib/firebase/ingestion-status-admin'
 import { readMediakit } from '@/lib/firebase/mediakit-admin'
 import { getPodcastName } from '@/lib/firebase/podcasts-admin'
 import { log } from '@/lib/logger'
@@ -50,10 +50,11 @@ export default async function DashboardPage() {
   }
 
   const startedAt = Date.now()
-  const [mediakit, podcastName, inbox] = await Promise.all([
+  const [mediakit, podcastName, inbox, mediakitRun] = await Promise.all([
     readMediakit(),
     getPodcastName(),
     readInboxStatus(),
+    readMediakitRunStatus(),
   ])
   const readMs = Date.now() - startedAt
 
@@ -91,6 +92,7 @@ export default async function DashboardPage() {
       podcastName={podcastName}
       data={data}
       inbox={inbox}
+      mediakitRun={mediakitRun}
     />
   )
 }

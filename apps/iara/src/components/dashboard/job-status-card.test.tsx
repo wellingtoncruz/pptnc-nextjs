@@ -44,4 +44,25 @@ describe('JobStatusCard', () => {
     ])
     expect(screen.queryByText('Tudo certo.')).not.toBeInTheDocument()
   })
+  it('mostra o coletor do mediakit e o job de notícias, cada um com seus alertas', () => {
+    render(
+      <JobStatusCard
+        now={NOW}
+        inbox={{ lastRunAt: '2026-12-04T17:00:00.000Z', lastRunOk: true }}
+        mediakit={{ lastRunAt: '2026-12-04T11:05:00.000Z', lastRunOk: false, lastRunError: 'spotify: 401' }}
+      />
+    )
+
+    const [news, collector] = screen.getAllByTestId('job-status-row')
+    expect(news).toHaveTextContent('Job de notícias')
+    expect(news).toHaveTextContent('Tudo certo.')
+    expect(collector).toHaveTextContent('Coletor do mediakit')
+    expect(collector).toHaveTextContent('Última rodada: 04/12, 08:05')
+    expect(collector).toHaveTextContent('A última rodada falhou: spotify: 401')
+  })
+
+  it('sem nenhum job, o quadro não aparece', () => {
+    render(<JobStatusCard now={NOW} inbox={null} mediakit={null} />)
+    expect(screen.queryByTestId('job-status-card')).not.toBeInTheDocument()
+  })
 })

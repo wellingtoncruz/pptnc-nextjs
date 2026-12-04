@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockGet = vi.fn()
+const mockSet = vi.fn()
 const mockDoc = vi.fn()
 const mockCollection = vi.fn()
 
@@ -9,14 +10,17 @@ vi.mock('./admin', () => ({
 }))
 vi.mock('./config', () => ({ PODCAST_ID: 'pptnc' }))
 vi.mock('@/lib/logger', () => ({ log: vi.fn() }))
+vi.mock('firebase-admin/firestore', () => ({
+  FieldValue: { serverTimestamp: () => 'SERVER_TIMESTAMP' },
+}))
 
-import { readInboxStatus } from './ingestion-status-admin'
+import { readInboxStatus, readMediakitRunStatus, writeMediakitRunStatus } from './ingestion-status-admin'
 
 const ts = (iso: string) => ({ toDate: () => new Date(iso) })
 
 beforeEach(() => {
   vi.clearAllMocks()
-  const chain = { doc: mockDoc, collection: mockCollection, get: mockGet }
+  const chain = { doc: mockDoc, collection: mockCollection, get: mockGet, set: mockSet }
   mockCollection.mockReturnValue(chain)
   mockDoc.mockReturnValue(chain)
 })
@@ -63,5 +67,31 @@ describe('readInboxStatus', () => {
   it('falha na leitura não derruba o dashboard', async () => {
     mockGet.mockRejectedValue(new Error('sem rede'))
     expect(await readInboxStatus()).toBeNull()
+  })
+})
+
+describe('status do coletor do mediakit', () => {
+  it('grava o resultado sem apagar outros campos', async () => {
+    await writeMediakitRunStatus(false, 'spotify: 401')
+
+    expect(mockDoc.mock.calls.map((c) => c[0])).toEqual(['pptnc', 'mediakit'])
+    expect(mockSet).toHaveBeenCalledWith(
+      { lastRunAt: 'SERVER_TIMESTAMP', lastRunOk: false, lastRunError: 'spotify: 401' },
+      { merge: true }
+    )
+  })
+
+  it('lê o resultado', async () => {
+    mockGet.mockResolvedValue({
+      exists: true,
+      data: () => ({ lastRunAt: ts('2026-12-04T11:05:00.000Z'), lastRunOk: true, lastRunError: null }),
+    })
+
+    expect(await readMediakitRunStatus()).toEqual({
+      lastRunAt: '2026-12-04T11:05:00.000Z',
+      lastRunOk: true,
+      lastRunError: null,
+    })
+    expect(mockDoc.mock.calls.map((c) => c[0])).toEqual(['pptnc', 'mediakit'])
   })
 })

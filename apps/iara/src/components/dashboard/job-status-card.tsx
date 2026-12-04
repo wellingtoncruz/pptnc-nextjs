@@ -2,11 +2,14 @@
 
 import { AlertTriangle, CheckCircle2 } from 'lucide-react'
 
-import { getInboxAlerts } from '@/lib/dashboard/job-status'
-import type { InboxStatus } from '@/lib/firebase/ingestion-status-admin'
+import { getInboxAlerts, getMediakitAlerts, type JobAlert } from '@/lib/dashboard/job-status'
+import type { InboxStatus, MediakitRunStatus } from '@/lib/firebase/ingestion-status-admin'
 
 interface JobStatusCardProps {
-  inbox: InboxStatus
+  /** Job de notícias; `null` quando o podcast não tem o job. */
+  inbox?: InboxStatus | null
+  /** Coletor do mediakit; `null` quando ainda não gravou nenhuma rodada. */
+  mediakit?: MediakitRunStatus | null
   /** Para testes; na tela é a hora atual. */
   now?: Date
 }
@@ -22,24 +25,13 @@ function formatDateTime(iso: string | undefined): string {
   })
 }
 
-/** Última rodada e alertas do job de notícias. */
-export function JobStatusCard({ inbox, now = new Date() }: JobStatusCardProps) {
-  const alerts = getInboxAlerts(inbox, now)
-
+function JobRow({ title, details, alerts }: { title: string; details: string; alerts: JobAlert[] }) {
   return (
-    <section
-      aria-label="Coletas"
-      className="mb-8 rounded-lg border border-border p-4 space-y-3"
-      data-testid="job-status-card"
-    >
+    <div className="space-y-2" data-testid="job-status-row">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-foreground">Job de notícias</h2>
-        <p className="text-xs text-muted-foreground">
-          Última rodada: {formatDateTime(inbox.lastRunAt)} · Última newsletter:{' '}
-          {formatDateTime(inbox.lastNewsletterAt)}
-        </p>
+        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+        <p className="text-xs text-muted-foreground">{details}</p>
       </div>
-
       {alerts.length === 0 ? (
         <p className="flex items-center gap-2 text-xs text-emerald-500">
           <CheckCircle2 className="size-4 shrink-0" />
@@ -58,6 +50,34 @@ export function JobStatusCard({ inbox, now = new Date() }: JobStatusCardProps) {
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  )
+}
+
+/** Última rodada e alertas dos jobs de coleta. Sem nenhum job, não aparece. */
+export function JobStatusCard({ inbox, mediakit, now = new Date() }: JobStatusCardProps) {
+  if (!inbox && !mediakit) return null
+
+  return (
+    <section
+      aria-label="Coletas"
+      className="mb-8 rounded-lg border border-border p-4 space-y-4"
+      data-testid="job-status-card"
+    >
+      {inbox && (
+        <JobRow
+          title="Job de notícias"
+          details={`Última rodada: ${formatDateTime(inbox.lastRunAt)} · Última newsletter: ${formatDateTime(inbox.lastNewsletterAt)}`}
+          alerts={getInboxAlerts(inbox, now)}
+        />
+      )}
+      {mediakit && (
+        <JobRow
+          title="Coletor do mediakit"
+          details={`Última rodada: ${formatDateTime(mediakit.lastRunAt)}`}
+          alerts={getMediakitAlerts(mediakit, now)}
+        />
       )}
     </section>
   )
