@@ -18,9 +18,9 @@ describe('JobStatusCard', () => {
       />
     )
 
-    expect(screen.getByTestId('job-status-card')).toHaveTextContent('Última rodada: 04/12, 14:00')
-    expect(screen.getByTestId('job-status-card')).toHaveTextContent('Última newsletter: 04/12, 08:01')
-    expect(screen.getByText('Tudo certo.')).toBeInTheDocument()
+    expect(screen.getByTestId('job-status-card')).toHaveTextContent('Última rodada04/12, 14:00')
+    expect(screen.getByTestId('job-status-card')).toHaveTextContent('Última newsletter04/12, 08:01')
+    expect(screen.getByText('Tudo certo')).toBeInTheDocument()
   })
 
   it('mostra cada alerta', () => {
@@ -42,7 +42,8 @@ describe('JobStatusCard', () => {
       'A última rodada falhou: 2 e-mail(s) falharam.',
       'Nenhuma newsletter chegou em 2 dias úteis.',
     ])
-    expect(screen.queryByText('Tudo certo.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Tudo certo')).not.toBeInTheDocument()
+    expect(screen.getByText('Atenção')).toBeInTheDocument()
   })
   it('mostra o coletor do mediakit e o job de notícias, cada um com seus alertas', () => {
     render(
@@ -55,10 +56,17 @@ describe('JobStatusCard', () => {
 
     const [news, collector] = screen.getAllByTestId('job-status-row')
     expect(news).toHaveTextContent('Job de notícias')
-    expect(news).toHaveTextContent('Tudo certo.')
+    expect(news).toHaveTextContent('Tudo certo')
+    expect(collector).toHaveTextContent('Atenção')
     expect(collector).toHaveTextContent('Coletor do mediakit')
-    expect(collector).toHaveTextContent('Última rodada: 04/12, 08:05')
+    expect(collector).toHaveTextContent('Última rodada04/12, 08:05')
     expect(collector).toHaveTextContent('A última rodada falhou: spotify: 401')
+  })
+
+  it('mostra só o cartão do job que existe', () => {
+    render(<JobStatusCard now={NOW} inbox={null} mediakit={{ lastRunAt: '2026-12-04T11:05:00.000Z', lastRunOk: true }} />)
+    expect(screen.getAllByTestId('job-status-row')).toHaveLength(1)
+    expect(screen.getByRole('heading', { name: 'Coletas' })).toBeInTheDocument()
   })
 
   it('sem nenhum job, o quadro não aparece', () => {

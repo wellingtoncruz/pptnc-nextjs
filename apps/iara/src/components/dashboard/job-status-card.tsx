@@ -25,20 +25,41 @@ function formatDateTime(iso: string | undefined): string {
   })
 }
 
-function JobRow({ title, details, alerts }: { title: string; details: string; alerts: JobAlert[] }) {
+interface JobDetail {
+  label: string
+  value: string
+}
+
+function JobCard({ title, details, alerts }: { title: string; details: JobDetail[]; alerts: JobAlert[] }) {
+  const ok = alerts.length === 0
   return (
-    <div className="space-y-2" data-testid="job-status-row">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-        <p className="text-xs text-muted-foreground">{details}</p>
-      </div>
-      {alerts.length === 0 ? (
-        <p className="flex items-center gap-2 text-xs text-emerald-500">
-          <CheckCircle2 className="size-4 shrink-0" />
-          Tudo certo.
-        </p>
-      ) : (
-        <ul className="space-y-2">
+    <article className="rounded-lg border border-border bg-card p-5" data-testid="job-status-row">
+      <header className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-medium text-foreground">{title}</h3>
+        {ok ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-500">
+            <CheckCircle2 className="size-3.5 shrink-0" />
+            Tudo certo
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-500">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            Atenção
+          </span>
+        )}
+      </header>
+
+      <dl className="mt-4 space-y-1.5 text-sm">
+        {details.map((detail) => (
+          <div key={detail.label} className="flex items-baseline justify-between gap-4">
+            <dt className="text-muted-foreground">{detail.label}</dt>
+            <dd className="font-medium tabular-nums text-foreground">{detail.value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {!ok && (
+        <ul className="mt-4 space-y-2">
           {alerts.map((alert) => (
             <li
               key={alert.id}
@@ -51,7 +72,7 @@ function JobRow({ title, details, alerts }: { title: string; details: string; al
           ))}
         </ul>
       )}
-    </div>
+    </article>
   )
 }
 
@@ -60,25 +81,27 @@ export function JobStatusCard({ inbox, mediakit, now = new Date() }: JobStatusCa
   if (!inbox && !mediakit) return null
 
   return (
-    <section
-      aria-label="Coletas"
-      className="mb-8 rounded-lg border border-border p-4 space-y-4"
-      data-testid="job-status-card"
-    >
-      {inbox && (
-        <JobRow
-          title="Job de notícias"
-          details={`Última rodada: ${formatDateTime(inbox.lastRunAt)} · Última newsletter: ${formatDateTime(inbox.lastNewsletterAt)}`}
-          alerts={getInboxAlerts(inbox, now)}
-        />
-      )}
-      {mediakit && (
-        <JobRow
-          title="Coletor do mediakit"
-          details={`Última rodada: ${formatDateTime(mediakit.lastRunAt)}`}
-          alerts={getMediakitAlerts(mediakit, now)}
-        />
-      )}
+    <section aria-label="Coletas" className="mb-8" data-testid="job-status-card">
+      <h2 className="mb-3 text-sm font-semibold text-foreground">Coletas</h2>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {inbox && (
+          <JobCard
+            title="Job de notícias"
+            details={[
+              { label: 'Última rodada', value: formatDateTime(inbox.lastRunAt) },
+              { label: 'Última newsletter', value: formatDateTime(inbox.lastNewsletterAt) },
+            ]}
+            alerts={getInboxAlerts(inbox, now)}
+          />
+        )}
+        {mediakit && (
+          <JobCard
+            title="Coletor do mediakit"
+            details={[{ label: 'Última rodada', value: formatDateTime(mediakit.lastRunAt) }]}
+            alerts={getMediakitAlerts(mediakit, now)}
+          />
+        )}
+      </div>
     </section>
   )
 }
