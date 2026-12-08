@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 
@@ -71,19 +71,40 @@ export function TranscriptionLoader({
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<TranscriptionErrorCode | null>(null)
 
+  // Hotfix 07/12/2026 — legenda baixada uma única vez por vídeo.
+  // O pai re-renderiza com `onSuccess`/`video` novos (dados frescos) enquanto
+  // a tela carrega; se o fetch dependesse da identidade dessas funções, cada
+  // re-render dispararia um novo POST (e um novo download do YouTube). As refs
+  // guardam a versão mais recente sem entrar nas dependências do efeito.
+  const onSuccessRef = useRef(onSuccess)
+  const routerRef = useRef(router)
+  const currentVideoIdRef = useRef(video.id)
+  /** `id` do vídeo que já recebeu o pedido automático. */
+  const autoFetchedIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    onSuccessRef.current = onSuccess
+    routerRef.current = router
+    currentVideoIdRef.current = video.id
+  })
+
   /**
    * Fetch transcription from the API.
    */
-  const fetchTranscription = useCallback(async () => {
+  const fetchTranscription = useCallback(async (videoId: string) => {
     setIsLoading(true)
     setError(null)
 
+    // Resposta de um vídeo que não é mais o exibido não altera a tela.
+    const isStale = () => currentVideoIdRef.current !== videoId
+
     try {
-      const response = await fetch(`/api/videos/${video.id}/transcription`, {
+      const response = await fetch(`/api/videos/${videoId}/transcription`, {
         method: 'POST',
       })
 
       const data = await response.json()
+      if (isStale()) return
 
       if (!response.ok) {
         // Map API error codes to component error codes
@@ -99,14 +120,14 @@ export function TranscriptionLoader({
           apiErrorCode === 'TOKEN_REFRESH_FAILED'
         ) {
           // Auth errors - redirect to login
-          router.push('/api/auth/signin')
+          routerRef.current.push('/api/auth/signin')
           return
         } else {
           setError('UNKNOWN_ERROR')
         }
 
         log('WARN', 'Transcription fetch failed', {
-          videoId: video.id,
+          videoId,
           status: response.status,
           error: data.error,
         })
@@ -118,24 +139,27 @@ export function TranscriptionLoader({
         transcriptionSRT: data.data.transcriptionSRT,
         transcriptionTXT: data.data.transcriptionTXT,
       }
-      log('INFO', 'Transcription loaded successfully', { videoId: video.id })
-      onSuccess(transcriptionData)
+      log('INFO', 'Transcription loaded successfully', { videoId })
+      onSuccessRef.current(transcriptionData)
     } catch (err) {
+      if (isStale()) return
       // Network error
       log('ERROR', 'Transcription fetch network error', {
-        videoId: video.id,
+        videoId,
         error: err instanceof Error ? err.message : String(err),
       })
       setError('NETWORK_ERROR')
     } finally {
-      setIsLoading(false)
+      if (!isStale()) setIsLoading(false)
     }
-  }, [video.id, onSuccess, router])
+  }, [])
 
-  // Fetch transcription on mount
+  // Pedido automático: um único POST por `id` de vídeo, mesmo com re-renders.
   useEffect(() => {
-    fetchTranscription()
-  }, [fetchTranscription])
+    if (autoFetchedIdRef.current === video.id) return
+    autoFetchedIdRef.current = video.id
+    fetchTranscription(video.id)
+  }, [video.id, fetchTranscription])
 
   /**
    * Handle "Voltar" button click.
@@ -149,8 +173,8 @@ export function TranscriptionLoader({
    * Handle "Tentar novamente" button click.
    */
   const handleRetry = useCallback(() => {
-    fetchTranscription()
-  }, [fetchTranscription])
+    fetchTranscription(video.id)
+  }, [fetchTranscription, video.id])
 
   // Loading state
   if (isLoading) {

@@ -2,7 +2,15 @@
  * POST /api/videos/[videoId]/transcription
  *
  * Fetches transcription on-demand for a video.
- * Downloads Portuguese captions from YouTube and saves to Firestore.
+ *
+ * Idempotente (hotfix 07/12/2026): a legenda é baixada do YouTube e gravada no
+ * Firestore uma única vez por vídeo, para pedidos em sequência. Pedidos
+ * simultâneos do mesmo vídeo (duas abas, cliques quase juntos) podem baixar de
+ * novo: risco aceito pelo Wellington em 07/12/2026.
+ * - SRT e TXT já salvos: devolve o salvo, sem YouTube e sem gravar.
+ * - Só o SRT salvo: gera o TXT do SRT (`parseSrtToText`), grava e devolve, sem YouTube.
+ * - Sem SRT: baixa as legendas em português do YouTube e grava SRT e TXT.
+ * O vídeo é lido antes dos tokens OAuth, então o caminho "já salvo" não depende deles.
  *
  * @see Story 5.6 - Transcrição On-Demand
  *
@@ -44,8 +52,9 @@ interface RouteContext {
 /**
  * POST /api/videos/[videoId]/transcription
  *
- * Fetches Portuguese transcription from YouTube and saves to Firestore.
- * Called on-demand when producer selects a video without transcription.
+ * Devolve a transcrição salva quando ela já existe; senão, baixa as legendas em
+ * português do YouTube e grava no Firestore.
+ * Chamada sob demanda quando o produtor abre um vídeo sem transcrição.
  */
 export async function POST(
   _request: NextRequest,
@@ -64,6 +73,48 @@ export async function POST(
   const { videoId } = await context.params
 
   try {
+    // Check video exists (antes dos tokens: o caminho "já salvo" não depende de OAuth)
+    const video = await getVideoAdmin(PODCAST_ID, videoId)
+    if (!video) {
+      return NextResponse.json(
+        { error: { code: 'NOT_FOUND', message: 'Vídeo não encontrado' } },
+        { status: 404 }
+      )
+    }
+
+    // Já transcrito: devolve o que está salvo, sem chamar o YouTube
+    if (video.transcriptionSRT && video.transcriptionTXT) {
+      log('INFO', 'Transcription already saved, skipping YouTube', {
+        videoId,
+        srtLength: video.transcriptionSRT.length,
+        txtLength: video.transcriptionTXT.length,
+      })
+      return NextResponse.json({
+        data: {
+          transcriptionSRT: video.transcriptionSRT,
+          transcriptionTXT: video.transcriptionTXT,
+        },
+      })
+    }
+
+    // Só o SRT salvo: gera o TXT a partir dele, sem chamar o YouTube
+    if (video.transcriptionSRT) {
+      const savedSrt = video.transcriptionSRT
+      const generatedTxt = parseSrtToText(savedSrt)
+      await updateVideoAdmin(PODCAST_ID, videoId, { transcriptionTXT: generatedTxt })
+      log('INFO', 'Transcription TXT generated from saved SRT, skipping YouTube', {
+        videoId,
+        srtLength: savedSrt.length,
+        txtLength: generatedTxt.length,
+      })
+      return NextResponse.json({
+        data: {
+          transcriptionSRT: savedSrt,
+          transcriptionTXT: generatedTxt,
+        },
+      })
+    }
+
     // Get user tokens from Firestore
     let tokens = await getUserTokensWithExpiry(userId)
 
@@ -103,15 +154,6 @@ export async function POST(
         }
         throw error
       }
-    }
-
-    // Check video exists
-    const video = await getVideoAdmin(PODCAST_ID, videoId)
-    if (!video) {
-      return NextResponse.json(
-        { error: { code: 'NOT_FOUND', message: 'Vídeo não encontrado' } },
-        { status: 404 }
-      )
     }
 
     // Download Portuguese captions from YouTube
